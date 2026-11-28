@@ -220,15 +220,17 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.7';
+const APP_VERSION = '2026.11.28.8';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
-let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
+let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
 async function checkUpdate(manual) {
   const U = plug('CapacitorUpdater'); if (!U || UPDATE_URL.includes('GITHUB_USER') || updateState === 'checking' || updateState === 'ready') return;
-  updateState = 'checking'; if (manual) render();
+  updateState = 'checking'; lastUpdateCheck = Date.now(); if (manual) render();
   try {
     const r = await fetch(UPDATE_URL + 'version.json?t=' + Date.now(), { cache: 'no-store' }); const v = await r.json();
+    // only bundles from this repo, with a version and a SHA-256 checksum
+    if (!/^\d+(\.\d+)+$/.test(v.version || '') || !String(v.url || '').startsWith(UPDATE_URL) || !/^[0-9a-f]{64}$/.test(v.checksum || '')) throw new Error('bad version file');
     if (verCmp(v.version, APP_VERSION) > 0) {
       // the updater refuses bundles without a SHA-256 checksum
       const b = await U.download({ url: v.url, version: v.version, checksum: v.checksum }); await U.next({ id: b.id }); updateState = 'ready'; window.__updateId = b.id;
@@ -637,7 +639,7 @@ async function scheduleEvents(from, to) {
     const ids = calList.filter(c => calMode(c) !== 'hide' || isBdayCal(c)).map(c => c.id); if (!ids.length) return [];
     const r = await H.listEvents({ from: parseYmd(from).getTime(), to: parseYmd(addDays(to, 1)).getTime(), calendarIds: ids });
     return (r.events || []).map(e => { const cal = calList.find(c => c.id === e.calendarId) || {}, mode = calMode(cal);
-      return { ...e, busy: mode === 'busy', marker: mode === 'marker', hidden: mode === 'hide', bday: !!e.allDay && (isBdayCal(cal) || /birthday/i.test(e.title || '')) }; });
+      return { ...e, title: mode === 'busy' ? '' : e.title, busy: mode === 'busy', marker: mode === 'marker', hidden: mode === 'hide', bday: !!e.allDay && (isBdayCal(cal) || /birthday/i.test(e.title || '')) }; });
   } catch (e) { return []; }
 }
 function overview(d, evOn, dueOverride) {
@@ -654,9 +656,11 @@ function overview(d, evOn, dueOverride) {
     evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
     S.cards.filter(c => !c.done && c.type === 'task' && c.due === x).forEach(c => ahead.push(dn + ': ' + c.title));
   }
-  if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length) return null;
+  // Hestia's data lives only on this phone, so a Sunday reminder once the last backup is a month old
+  const lb = meta().lastBackup, backup = parseYmd(d).getDay() === 0 && (lb ? diffDays(d, lb) >= 30 : diffDays(d, S.created || d) >= 7) ? 'Back up Hestia' : '';
+  if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup) return null;
   const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
-    ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
+    backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
   const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : ''].filter(Boolean).join(' · ') || 'Nothing today · ' + ahead.length + ' coming up';
   return { body, large };
 }
@@ -827,7 +831,7 @@ async function loadEvents() {
     const ids = calList.filter(c => calMode(c) !== 'hide').map(c => c.id);
     if (!ids.length) { evCache[key] = []; render(); return; }
     const r = await H.listEvents({ from: parseYmd(from).getTime(), to: parseYmd(addDays(to, 1)).getTime(), calendarIds: ids });
-    evCache[key] = (r.events || []).map(e => { const cal = calList.find(c => c.id === e.calendarId) || {}; return { ...e, busy: calMode(cal) === 'busy', marker: calMode(cal) === 'marker' }; });
+    evCache[key] = (r.events || []).map(e => { const cal = calList.find(c => c.id === e.calendarId) || {}, busy = calMode(cal) === 'busy'; return { ...e, title: busy ? '' : e.title, busy, marker: calMode(cal) === 'marker' }; }); // busy-only calendars never keep their titles
     render();
   } catch (e) { console.warn('events', e); }
 }
@@ -876,7 +880,7 @@ function dayEntries(day) {
   const timed = [], allDay = [];
   eventsOn(day).forEach(e => {
     const color = e.busy ? null : (hexColor(e.color) || '#3f7fd9');
-    if (e.allDay) { allDay.push({ title: evTitle(e), sub: e.busy ? 'Work' : e.calendarName || '', color, busy: e.busy }); return; }
+    if (e.allDay) { allDay.push({ title: evTitle(e), sub: e.busy ? 'Work' : esc(e.calendarName || ''), color, busy: e.busy }); return; }
     const st = ymd(new Date(e.begin)) < day ? 0 : toMin(hm(e.begin)), en = ymd(new Date(e.end)) > day ? 1440 : toMin(hm(e.end));
     timed.push({ title: evTitle(e), sub: (st === 0 && ymd(new Date(e.begin)) < day ? '' : fmtTime(hm(e.begin)) + '–') + fmtTime(hm(e.end)), start: st, end: Math.max(en, st + 20), color, busy: e.busy });
   });
@@ -891,7 +895,7 @@ function dayEntries(day) {
   S.cards.filter(c => c.type === 'project' && !c.done && c.remindDate === day && c.remindAt).forEach(c => { const bc = bucketColor(c.bucket); const st = nextStep(c);
     timed.push({ title: c.title, sub: fmtTime(c.remindAt) + (st ? ' · Next: ' + esc(st.text) : ''), start: toMin(c.remindAt), end: toMin(c.remindAt) + 30, color: bc.fill, on: bc.on, act: `data-a="open" data-id="${c.id}"`, task: true }); });
   S.shop.filter(x => !x.bought && x.remindDate === day).forEach(x => {
-    const it = { title: 'Buy: ' + x.name, sub: (x.store || 'Shopping') + (x.gift ? ' · gift' : ''), color: 'var(--muted)', act: `data-a="shopitem" data-id="${x.id}"`, shop: true };
+    const it = { title: 'Buy: ' + x.name, sub: esc(x.store || 'Shopping') + (x.gift ? ' · gift' : ''), color: 'var(--muted)', act: `data-a="shopitem" data-id="${x.id}"`, shop: true };
     if (x.remindAt) timed.push({ ...it, start: toMin(x.remindAt), end: toMin(x.remindAt) + 30, sub: fmtTime(x.remindAt) + ' · ' + it.sub }); else allDay.push(it);
   });
   // side-by-side columns where blocks overlap
@@ -1888,7 +1892,7 @@ async function boot() {
   if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (S && themePref() === 'auto') { render(); pushWidget(); } });
   if (ls.get(KEY_ENC)) { showLock(); return; }
   let raw = ls.get(KEY_DATA);
-  try { S = raw ? migrate(JSON.parse(raw)) : defaultState(); } catch { S = defaultState(); }
+  try { S = migrate(raw ? JSON.parse(raw) : defaultState()); } catch { if (raw) ls.set(KEY_DATA + '.unreadable', raw); S = migrate(defaultState()); } // never overwrite data we couldn't read without keeping a copy
   afterOpen();
 }
 setTimeout(() => checkUpdate(false), 4000);
@@ -1929,7 +1933,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); if (S) saveNow(); }
   else if (hiddenAt && sessionKey && Date.now() - hiddenAt > (S ? S.settings.lockMinutes : 5) * 60000) lockNow();
   else if (S && S.lastOpen !== today()) afterOpen();
-  else if (S) { takeWidgetActions(); evCache = {}; loadEvents(); }
+  else if (S) { takeWidgetActions(); evCache = {}; loadEvents(); scheduleNotifications(); } // calendar changes reach the morning overview
+  if (!document.hidden && Date.now() - lastUpdateCheck > 6 * 3600e3) checkUpdate(false);
 });
 if (native && plug('App')) plug('App').addListener('backButton', () => { if (!back()) plug('App').exitApp(); });
 boot();

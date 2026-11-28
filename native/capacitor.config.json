@@ -1,0 +1,14 @@
+{
+  "appId": "com.matt.hestia",
+  "appName": "Hestia",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "statsUrl": "",
+      "channelUrl": "",
+      "updateUrl": "",
+      "resetWhenUpdate": true
+    }
+  }
+}

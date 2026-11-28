@@ -60,6 +60,8 @@ public class HestiaWidget extends AppWidgetProvider {
     @Override
     public void onReceive(Context ctx, Intent intent) {
         super.onReceive(ctx, intent);
+        // the receiver has to be exported for the launcher, so only our own taps (which carry the token) count
+        if ((ACTION_DONE.equals(intent.getAction()) || ACTION_NAV.equals(intent.getAction())) && !token(ctx).equals(intent.getStringExtra("tok"))) return;
         if (ACTION_DONE.equals(intent.getAction())) {
             String cardId = intent.getStringExtra("cardId");
             if (cardId == null) return;
@@ -522,10 +524,19 @@ public class HestiaWidget extends AppWidgetProvider {
         return Math.floorMod((ws - ws0) / 7, 2L) == 0;
     }
 
+    /** A random value made once per install; widget taps carry it so other apps can't fake them. */
+    private static String token(Context ctx) {
+        SharedPreferences p = ctx.getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
+        String t = p.getString("tok", null);
+        if (t == null) { t = java.util.UUID.randomUUID().toString(); p.edit().putString("tok", t).commit(); }
+        return t;
+    }
+
     private static PendingIntent navIntent(Context ctx, int d) {
         Intent i = new Intent(ctx, HestiaWidget.class);
         i.setAction(ACTION_NAV);
         i.putExtra("d", d);
+        i.putExtra("tok", token(ctx));
         return PendingIntent.getBroadcast(ctx, 2001 + d, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -533,6 +544,7 @@ public class HestiaWidget extends AppWidgetProvider {
         Intent i = new Intent(ctx, HestiaWidget.class);
         i.setAction(ACTION_DONE);
         i.putExtra("cardId", cardId);
+        i.putExtra("tok", token(ctx));
         return PendingIntent.getBroadcast(ctx, 1000 + (cardId.hashCode() & 0xfffff), i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 }

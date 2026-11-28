@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.4';
+const APP_VERSION = '2026.11.28.5';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1355,7 +1355,7 @@ const SHEETS = {
     <div class="row" style="margin-top:10px"><button class="btn primary" data-a="pasteshop" style="flex:1">Add to shopping list</button>${d.shared ? '<button class="btn" data-a="sharecards">Make cards instead</button>' : ''}</div>`;
   },
   capture(d) {
-    return `<h2>Quick add</h2>
+    return `<h2>Quick add${d.date && d.date !== today() ? ' · ' + parseYmd(d.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''}</h2>
     <div class="stack"><textarea class="i" id="capText" autofocus  style="min-height:70px">${esc(d.text || '')}</textarea>
     <div class="row"><button class="btn primary" data-a="parse" style="flex:1">Next</button>${native && plug('SpeechRecognition') ? '<button class="btn" data-a="voice">Speak</button>' : ''}<button class="btn ghost" data-a="sheet" data-v="dump">Brain dump</button></div></div>`;
   },
@@ -1525,7 +1525,7 @@ async function act(a, el, ev) {
     case 'bucket': go('buckets', v); break;
     case 'close': closeSheet(); break;
     case 'sheet': openSheet(v); break;
-    case 'capture': openSheet('capture'); break;
+    case 'capture': openSheet('capture', { date: tab === 'calendar' ? (view && view.startsWith('day:') ? view.slice(4) : calSel) : null }); break; // adding from a picked day goes on that day
     case 'showall': showAll = true; render(); break;
     case 'open': if (card) openSheet('card', { id, date: el.dataset.v || null }); break;
     case 'done': if (card) { if (sheet) closeSheet(); completeCard(card); } break;
@@ -1534,7 +1534,8 @@ async function act(a, el, ev) {
     case 'parse': {
       const text = val('capText').trim(); if (!text) return;
       const lines = splitDump(text);
-      openSheet('drafts', { drafts: expandShop((lines.length > 1 && text.includes('\n') ? lines : [text]).map(l => parseCapture(l))) });
+      const onDay = sheetData && sheetData.date;
+      openSheet('drafts', { drafts: expandShop((lines.length > 1 && text.includes('\n') ? lines : [text]).map(l => parseCapture(l))).map(x => onDay && !x.due && x.type === 'task' ? { ...x, due: onDay, questions: (x.questions || []).filter(q => q.key !== 'weekday' && q.key !== 'dom') } : x) });
       break;
     }
     case 'parsedump': { const lines = splitDump(val('dumpText')); if (!lines.length) return; openSheet('drafts', { drafts: expandShop(lines.map(l => parseCapture(l))) }); break; }

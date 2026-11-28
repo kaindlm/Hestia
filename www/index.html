@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.8';
+const APP_VERSION = '2026.11.28.9';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -656,8 +656,8 @@ function overview(d, evOn, dueOverride) {
     evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
     S.cards.filter(c => !c.done && c.type === 'task' && c.due === x).forEach(c => ahead.push(dn + ': ' + c.title));
   }
-  // Hestia's data lives only on this phone, so a Sunday reminder once the last backup is a month old
-  const lb = meta().lastBackup, backup = parseYmd(d).getDay() === 0 && (lb ? diffDays(d, lb) >= 30 : diffDays(d, S.created || d) >= 7) ? 'Back up Hestia' : '';
+  // Hestia's data lives only on this phone, so a daily reminder once the last backup is a month old
+  const lb = meta().lastBackup, backup = (lb ? diffDays(d, lb) >= 30 : diffDays(d, S.created || d) >= 7) ? 'Back up Hestia' : '';
   if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup) return null;
   const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
     backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');

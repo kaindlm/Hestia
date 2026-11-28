@@ -219,7 +219,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.1';
+const APP_VERSION = '2026.11.28.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -899,8 +899,10 @@ function pushWidget() {
   const H = HN(); if (!H || !S) return;
   clearTimeout(widgetTimer);
   widgetTimer = setTimeout(() => {
-    const t = today(), first = monthGrid(t.slice(0, 7))[0], last = addDays(t, 45);
-    const items = hestiaItems(first < t ? first : t, last);
+    // the widget can page 3 months back and 12 ahead
+    const t = today(), first = monthGrid(addMonths(t.slice(0, 7), -3))[0], last = addDays(t, 400);
+    // past days go on the grid only; marked repeat so the upcoming list skips them
+    const items = hestiaItems(t, last).concat(hestiaItems(first, addDays(t, -1)).filter(x => !x.overdue).map(x => ({ ...x, repeat: true })));
     const modes = {}; (calList || []).forEach(c => modes[c.id] = calMode(c));
     items.forEach(x => { const bc = bucketColor(x.bucket); x.color = bc.light; x.colorDark = bc.dark; x.onColor = x.bucket ? PALETTE[(S.buckets.find(b => b.id === x.bucket) || {}).color || 'gray'][3] : '#fff'; delete x.bucket; });
     const shop = shopSummary(shopOpen().filter(x => !x.gift)); // gifts never reach the home screen

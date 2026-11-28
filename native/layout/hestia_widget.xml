@@ -14,6 +14,16 @@
         android:gravity="center_vertical">
 
         <TextView
+            android:id="@+id/w_prev"
+            android:layout_width="40dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:text="‹"
+            android:textSize="24sp"
+            android:textColor="#0176D3"
+            android:contentDescription="Previous month" />
+
+        <TextView
             android:id="@+id/w_month"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -22,6 +32,29 @@
             android:textSize="16sp"
             android:textStyle="bold"
             android:textColor="#181818" />
+
+        <TextView
+            android:id="@+id/w_today"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:text="Today"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#0176D3"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/w_next"
+            android:layout_width="40dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:text="›"
+            android:textSize="24sp"
+            android:textColor="#0176D3"
+            android:contentDescription="Next month" />
 
         <TextView
             android:id="@+id/w_add"

@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.11';
+const APP_VERSION = '2026.11.28.12';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -656,8 +656,9 @@ function overview(d, evOn, dueOverride) {
     evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
     S.cards.filter(c => !c.done && c.type === 'task' && c.due === x).forEach(c => ahead.push(dn + ': ' + c.title));
   }
-  // Hestia's data lives only on this phone, so a Sunday reminder once the last backup is a month old
-  const lb = meta().lastBackup, backup = parseYmd(d).getDay() === 0 && (lb ? diffDays(d, lb) >= 30 : diffDays(d, S.created || d) >= 7) ? 'Back up Hestia' : '';
+  // Sundays: a nudge to make a backup, or with weekly backups on, to copy one off the phone about once a month
+  const mt = meta(), sun = parseYmd(d).getDay() === 0, stale = x => x ? diffDays(d, x) >= 30 : diffDays(d, S.created || d) >= 7;
+  const backup = !sun ? '' : S.settings.autoBackupPass ? (stale(mt.lastShared) ? 'Save a backup to Drive' : '') : (stale(mt.lastBackup) ? 'Back up Hestia' : '');
   if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup) return null;
   const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
     backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
@@ -1261,7 +1262,8 @@ function renderMore() {
     : `<button class="btn primary" data-a="sheet" data-v="setpin">Set PIN</button>`}</div>
   <div class="section-label">Backup</div>
   <div class="card" style="flex-direction:column;align-items:stretch"><p class="small muted" style="margin:0 0 8px">${m.lastBackup ? 'Last backup ' + fmtDateL(m.lastBackup) + '.' : 'No backup yet.'}</p>
-    <div class="row"><button class="btn primary" data-a="sheet" data-v="backup">Save backup</button><button class="btn" data-a="sheet" data-v="restore">Restore</button></div></div>
+    <div class="switch-row" style="margin-bottom:10px"><button class="sw-toggle ${S.settings.autoBackupPass ? 'on' : ''}" role="switch" aria-checked="${!!S.settings.autoBackupPass}" data-a="autobackup"><i></i></button><span class="sw-text" data-a="autobackup"><b>Weekly automatic backup</b></span></div>
+    <div class="row"><button class="btn primary" data-a="${S.settings.autoBackupPass ? 'dobackup' : 'sheet'}" data-v="backup">Save backup</button><button class="btn" data-a="sheet" data-v="restore">Restore</button></div></div>
   <div class="section-label">Updates</div>
   <div class="card row between"><span>Version ${APP_VERSION}${updateState === 'latest' ? ' <span class="muted small">Up to date</span>' : updateState === 'error' ? ' <span class="muted small">Couldn\'t check</span>' : ''}</span>${updateState === 'ready' ? '<button class="btn small primary" data-a="applyupdate">Restart to update</button>' : `<button class="btn small" data-a="checkupdate" ${updateState === 'checking' ? 'disabled' : ''}>${updateState === 'checking' ? 'Checking' : 'Check'}</button>`}</div>
   <div class="section-label">Apps</div>
@@ -1459,6 +1461,11 @@ const SHEETS = {
     return `<h2>Save backup</h2><p class="small muted" style="margin:0 0 10px">The file is encrypted with this passphrase. Write it down somewhere safe; without it the backup can't be opened.</p>
     <div class="stack"><input class="i" type="password" id="bk_pass" autofocus placeholder="Passphrase (8+ characters)" autocomplete="new-password"><input class="i" type="password" id="bk_pass2" placeholder="Repeat passphrase" autocomplete="new-password">
     <div class="err" id="bk_err"></div><button class="btn primary" data-a="dobackup">Create backup</button><div id="bk_out"></div></div>`;
+  },
+  autobackup() {
+    return `<h2>Weekly automatic backup</h2>
+    <div class="stack"><input class="i" type="password" id="ab_pass" autofocus placeholder="Passphrase (8+ characters)" autocomplete="new-password"><input class="i" type="password" id="ab_pass2" placeholder="Repeat passphrase" autocomplete="new-password">
+    <div class="err" id="ab_err"></div><button class="btn primary" data-a="saveautobk">Turn on</button></div>`;
   },
   restore() {
     return `<h2>Restore backup</h2><p class="small muted" style="margin:0 0 10px">This replaces everything in the app with the backup.</p>
@@ -1715,6 +1722,13 @@ async function act(a, el, ev) {
     case 'lock': lockNow(); break;
     case 'pinkey': pinKey(v); break;
     case 'dobackup': doBackup(); break;
+    case 'autobackup': if (S.settings.autoBackupPass) { delete S.settings.autoBackupPass; save(); render(); } else openSheet('autobackup'); break;
+    case 'saveautobk': {
+      const p1 = val('ab_pass'), err = document.getElementById('ab_err');
+      if (p1.length < 8) { err.textContent = 'Use at least 8 characters'; break; }
+      if (p1 !== val('ab_pass2')) { err.textContent = "Passphrases don't match"; break; }
+      S.settings.autoBackupPass = p1; save(); closeSheet(); await autoBackup(true); render(); break;
+    }
     case 'dorestore': doRestore(); break;
     case 'copybackup': {
       const t = document.getElementById('bk_text'); try { await navigator.clipboard.writeText(t.value); toast('Copied'); } catch { t.select(); toast('Selected. Copy it manually.'); }
@@ -1845,7 +1859,8 @@ async function pinKey(v) {
   renderSheet();
 }
 async function doBackup() {
-  const p1 = val('bk_pass'), p2 = val('bk_pass2'), err = document.getElementById('bk_err');
+  const saved = S.settings.autoBackupPass && !document.getElementById('bk_pass');
+  const p1 = saved ? S.settings.autoBackupPass : val('bk_pass'), p2 = saved ? p1 : val('bk_pass2'), err = document.getElementById('bk_err') || { textContent: '' };
   if (p1.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
   if (p1 !== p2) { err.textContent = "Passphrases don't match"; return; }
   err.textContent = 'Encrypting…';
@@ -1856,15 +1871,30 @@ async function doBackup() {
     try {
       const r = await FS.writeFile({ path: name, data: text, directory: 'DOCUMENTS', encoding: 'utf8' });
       setMeta({ lastBackup: today() }); err.textContent = '';
-      if (SH) await SH.share({ title: name, url: r.uri, dialogTitle: 'Save backup to Drive or elsewhere' }).catch(() => {});
-      toast('Backup saved to Documents'); closeSheet(); return;
-    } catch (e) { err.textContent = 'Saving the file failed. Copy the text below instead.'; }
+      if (SH) await SH.share({ title: name, url: r.uri, dialogTitle: 'Save backup to Drive or elsewhere' }).then(() => setMeta({ lastShared: today() })).catch(() => {});
+      toast('Backup saved to Documents'); if (sheet) closeSheet(); else render(); return;
+    } catch (e) { if (saved) { toast('Saving the backup failed'); return; } err.textContent = 'Saving the file failed. Copy the text below instead.'; }
   } else {
     try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); } catch {}
     err.textContent = '';
   }
   setMeta({ lastBackup: today() });
+  if (!document.getElementById('bk_out')) { toast('Backup downloaded'); render(); return; }
   document.getElementById('bk_out').innerHTML = `<p class="small muted">Copy this text and keep it somewhere safe.</p><textarea class="i" id="bk_text" readonly style="min-height:80px">${esc(text)}</textarea><button class="btn" data-a="copybackup">Copy backup text</button>`;
+}
+// weekly: on Sunday's first open, or the first open after a missed Sunday. Keeps the newest four.
+async function autoBackup(force) {
+  const pass = S && S.settings.autoBackupPass, FS = plug('Filesystem'); if (!pass || !FS) return;
+  const t = today(), last = meta().lastAuto;
+  if (!force && last && (last === t || (parseYmd(t).getDay() !== 0 && diffDays(t, last) < 7))) return;
+  try {
+    const blob = await encryptPass(pass, S); blob.app = 'hestia'; blob.made = new Date().toISOString();
+    await FS.writeFile({ path: 'hestia-auto-' + t + '.json', data: JSON.stringify(blob), directory: 'DOCUMENTS', encoding: 'utf8' });
+    setMeta({ lastBackup: t, lastAuto: t });
+    const r = await FS.readdir({ path: '', directory: 'DOCUMENTS' });
+    const old = (r.files || []).map(f => typeof f === 'string' ? f : f.name).filter(n => /^hestia-auto-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().reverse().slice(4);
+    for (const n of old) await FS.deleteFile({ path: n, directory: 'DOCUMENTS' }).catch(() => {});
+  } catch (e) { console.warn('auto backup', e); }
 }
 async function doRestore() {
   const err = document.getElementById('rs_err'); let text = val('rs_text').trim();
@@ -1884,7 +1914,7 @@ function afterOpen() {
   // yearly birthday cards roll forward
   S.people.forEach(p => { const c = S.cards.find(x => x.personId === p.id && x.kind === 'birthday'); if (c && c.done && p.birthday && c.due < t) { c.due = nextAnnual(p.birthday); c.done = false; } });
   shopTick();
-  S.lastOpen = t; save(); render(); setupNotifications(); weatherCheck(); nativeOpen();
+  S.lastOpen = t; save(); render(); setupNotifications(); weatherCheck(); nativeOpen(); autoBackup();
 }
 async function boot() {
   try { const U = plug('CapacitorUpdater'); if (U) U.notifyAppReady(); } catch {}

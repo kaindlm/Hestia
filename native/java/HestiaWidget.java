@@ -73,7 +73,7 @@ public class HestiaWidget extends AppWidgetProvider {
         } else if (ACTION_NAV.equals(intent.getAction())) {
             SharedPreferences p = ctx.getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
             int d = intent.getIntExtra("d", 0);
-            int off = d == 0 ? 0 : Math.max(-3, Math.min(12, p.getInt("monthOffset", 0) + d));
+            int off = d == 0 ? 0 : p.getInt("monthOffset", 0) + d;
             p.edit().putInt("monthOffset", off).putString("monthOffsetDay", ymd(Calendar.getInstance())).apply();
             updateAll(ctx);
         } else if (Intent.ACTION_DATE_CHANGED.equals(intent.getAction()) || Intent.ACTION_TIME_CHANGED.equals(intent.getAction())) {
@@ -115,6 +115,8 @@ public class HestiaWidget extends AppWidgetProvider {
         Map<String, List<Integer>> barsByDay = new HashMap<>(); // day markers: her work days (bar) and trips (tint)
         Map<String, Integer> tintByDay = new HashMap<>();
         int shopCount = 0, shopStoreCount = 0;
+        String win = "";
+        JSONArray hist = null, later = null, rules = null, mrules = null; // done history, far tasks, repeat rules, marker rules
         String shopStore = "";
         try {
             JSONArray pend = new JSONArray(p.getString("pending", "[]"));
@@ -139,8 +141,13 @@ public class HestiaWidget extends AppWidgetProvider {
             }
             JSONObject sh = d.optJSONObject("shop"); // gift items are already left out by the app
             if (sh != null) { shopCount = sh.optInt("count"); shopStore = sh.optString("store", ""); shopStoreCount = sh.optInt("storeCount"); }
+            win = d.optString("win", "");
+            hist = d.optJSONArray("hist");
+            later = d.optJSONArray("later");
+            rules = d.optJSONArray("rules");
+            mrules = d.optJSONArray("mrules");
             JSONObject mk = d.optJSONObject("markers");
-            if (mk != null && mk.names() != null) for (int i = 0; i < mk.names().length(); i++) {
+            if (mrules == null && mk != null && mk.names() != null) for (int i = 0; i < mk.names().length(); i++) {
                 String day = mk.names().getString(i);
                 JSONArray ms = mk.getJSONArray(day);
                 for (int k = 0; k < ms.length(); k++) {
@@ -238,6 +245,35 @@ public class HestiaWidget extends AppWidgetProvider {
             if (hidden.contains(it.id) && !it.repeat) continue;
             addLabel(colorsByDay, textByDay, it.date, it.title, dark ? it.colorDark : it.color, dark ? 0xFF111315 : it.onColor);
         }
+
+        // any month: what was done (grey), far-off tasks, repeats past the app's window, and markers from their rules
+        long g0 = dayNum(ymd(start)), g1 = g0 + weeks * 7 - 1, tNum = dayNum(today), wNum = win.isEmpty() ? tNum + 45 : dayNum(win);
+        try {
+            if (hist != null) for (int i = 0; i < hist.length(); i++) {
+                JSONObject h = hist.getJSONObject(i); long n = dayNum(h.optString("d"));
+                if (n >= g0 && n <= g1 && n <= tNum) addLabel(colorsByDay, textByDay, h.optString("d"), h.optString("t"), busy, muted);
+            }
+            if (later != null) for (int i = 0; i < later.length(); i++) {
+                JSONObject jo = later.getJSONObject(i); long n = dayNum(jo.optString("d"));
+                if (n >= g0 && n <= g1 && n > wNum) addLabel(colorsByDay, textByDay, jo.optString("d"), jo.optString("t"), parseColor(dark ? jo.optString("cd") : jo.optString("c"), task), dark ? 0xFF111315 : parseColor(jo.optString("o"), Color.WHITE));
+            }
+            if (rules != null) for (int i = 0; i < rules.length(); i++) {
+                JSONObject jo = rules.getJSONObject(i); long n0 = dayNum(jo.optString("n")); int every = Math.max(1, jo.optInt("e", 7));
+                Set<String> skip = new HashSet<>(); JSONArray sk = jo.optJSONArray("s"); if (sk != null) for (int k = 0; k < sk.length(); k++) skip.add(sk.getString(k));
+                long from = Math.max(g0, wNum + 1); if (from > g1) continue;
+                long n = n0 >= from ? n0 : n0 + ((from - n0 + every - 1) / every) * every;
+                for (; n <= g1; n += every) { String day = dayStr(n); if (!skip.contains(day)) addLabel(colorsByDay, textByDay, day, jo.optString("t"), parseColor(dark ? jo.optString("cd") : jo.optString("c"), task), dark ? 0xFF111315 : parseColor(jo.optString("o"), Color.WHITE)); }
+            }
+            if (mrules != null) for (long n = g0; n <= g1; n++) {
+                String day = dayStr(n);
+                for (int i = 0; i < mrules.length(); i++) {
+                    JSONObject mr = mrules.getJSONObject(i);
+                    if (!markerOn(mr, day, n)) continue;
+                    int col = parseColor(dark ? mr.optString("cd") : mr.optString("c"), accent);
+                    if ("trip".equals(mr.optString("type"))) { if (!tintByDay.containsKey(day)) tintByDay.put(day, col); } else addBar(barsByDay, day, col);
+                }
+            }
+        } catch (Exception ignored) { }
 
         Bitmap bmp = drawMonth(start, weeks, month, today, wPx, gridHPx, density, colorsByDay, textByDay, barsByDay, tintByDay, fg, muted, line, accent, bg);
 
@@ -450,6 +486,40 @@ public class HestiaWidget extends AppWidgetProvider {
         i.putExtra("open", target);
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return PendingIntent.getActivity(ctx, req, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    // whole days since 1970 for a yyyy-MM-dd string, and back
+    private static long dayNum(String ymd) {
+        try {
+            Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC")); c.clear();
+            c.set(Integer.parseInt(ymd.substring(0, 4)), Integer.parseInt(ymd.substring(5, 7)) - 1, Integer.parseInt(ymd.substring(8, 10)));
+            return Math.floorDiv(c.getTimeInMillis(), 86400000L);
+        } catch (Exception e) { return Long.MIN_VALUE / 4; }
+    }
+    private static String dayStr(long n) {
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC")); c.setTimeInMillis(n * 86400000L);
+        return ymd(c);
+    }
+    private static boolean inList(JSONArray a, String v) {
+        if (a == null) return false;
+        for (int i = 0; i < a.length(); i++) if (v.equals(a.optString(i))) return true;
+        return false;
+    }
+    // same rules as markerOn() in the app: trips, weekly or every other week on chosen days, or N on / M off
+    private static boolean markerOn(JSONObject m, String day, long n) {
+        String start = m.optString("start", ""), end = m.optString("end", "");
+        if ("trip".equals(m.optString("type"))) return !start.isEmpty() && day.compareTo(start) >= 0 && day.compareTo(end.isEmpty() ? start : end) <= 0;
+        if (inList(m.optJSONArray("skip"), day)) return false;
+        if (inList(m.optJSONArray("add"), day)) return true;
+        String every = m.optString("every", "0");
+        if (every.equals("0") || every.isEmpty() || start.isEmpty() || day.compareTo(start) < 0 || (!end.isEmpty() && day.compareTo(end) > 0)) return false;
+        long s0 = dayNum(start);
+        if (every.equals("cycle")) { int on = m.optInt("on"), len = on + m.optInt("off"); return len > 0 && Math.floorMod(n - s0, (long) len) < on; }
+        int dow = (int) Math.floorMod(n + 4, 7L); // 1970-01-01 was a Thursday; 0 = Sunday like JavaScript
+        if (!inList(m.optJSONArray("days"), String.valueOf(dow))) return false;
+        if (!every.equals("2")) return true;
+        long ws = n - dow, ws0 = s0 - Math.floorMod(s0 + 4, 7L);
+        return Math.floorMod((ws - ws0) / 7, 2L) == 0;
     }
 
     private static PendingIntent navIntent(Context ctx, int d) {

@@ -170,6 +170,7 @@ textarea.i{min-height:90px;resize:vertical}
 .blk.shop{background:var(--surface);color:var(--fg);border:1px dashed var(--field)}
 .lbl.task{background:var(--b,var(--ok));color:var(--on,#fff)}
 .lbl.busy{background:var(--surface-2);color:var(--muted)}
+.lbl.done{background:var(--surface-2);color:var(--muted);text-decoration:line-through}
 .lbl.more{background:none;color:var(--muted);padding:0 2px}
 .agenda-row{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
 .agenda-row .when{width:70px;flex-shrink:0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
@@ -219,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.2';
+const APP_VERSION = '2026.11.28.3';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -415,7 +416,7 @@ function todayList() {
 function completeCard(c, opts = {}) {
   const t = today();
   S.completions.push({ cardId: c.id, bucket: c.bucket, date: t, title: c.title });
-  if (S.completions.length > 3000) S.completions = S.completions.slice(-3000);
+  if (S.completions.length > 20000) S.completions = S.completions.slice(-20000);
   c.notToday = 0; c.snoozeUntil = null;
   if (c.type === 'recurring') {
     c.recur.lastDone = t; c.recur.history = (c.recur.history || []).concat(t).slice(-30);
@@ -792,6 +793,7 @@ function eventsOnAll(day) {
 }
 const evTitle = e => e.busy ? 'Busy' : (e.title || '(No title)');
 const hexColor = n => n == null ? null : '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+const doneOn = d => S.completions.filter(x => x.date === d); // history: what got done each day
 function renderCalendar() {
   if (view && view.startsWith('day:')) return renderDay(view.slice(4));
   const days = monthGrid(calMonth), t = today(), sel = calSel || t;
@@ -801,7 +803,8 @@ function renderCalendar() {
   const cells = days.map(d => {
     const evs = eventsOn(d), its = items.filter(x => x.date === d);
     const labels = evs.map(e => `<span class="lbl ${e.busy ? 'busy' : ''}" style="${e.busy ? '' : '--ev:' + (hexColor(e.color) || '#3f7fd9')}">${esc(evTitle(e))}</span>`)
-      .concat(its.map(x => { const bc = bucketColor(x.bucket); return `<span class="lbl task" style="--b:${bc.fill};--on:${bc.on}">${esc(x.title)}</span>`; }));
+      .concat(its.map(x => { const bc = bucketColor(x.bucket); return `<span class="lbl task" style="--b:${bc.fill};--on:${bc.on}">${esc(x.title)}</span>`; }))
+      .concat(d <= t ? doneOn(d).map(x => `<span class="lbl done">${esc(x.title)}</span>`) : []);
     const shown = labels.slice(0, 3), extra = labels.length - shown.length;
     const mks = markersOn(d), tint = mks.find(m => m.kind === 'tint'), bars = mks.filter(m => m.kind === 'bar');
     return `<button class="day ${d.slice(0, 7) !== calMonth ? 'out' : ''} ${d === t ? 'today' : ''} ${d === sel ? 'sel' : ''}" data-a="calday" data-v="${d}" ${tint && d !== sel ? `style="background:color-mix(in srgb,${tint.color} 16%,transparent)"` : ''}><span class="dn">${parseYmd(d).getDate()}</span>${bars.length ? `<span class="mk">${bars.map(m => `<i style="background:${m.color}"></i>`).join('')}</span>` : ''}${shown.join('')}${extra > 0 ? `<span class="lbl more">+${extra}</span>` : ''}</button>`;
@@ -829,6 +832,7 @@ function dayEntries(day) {
     const st = ymd(new Date(e.begin)) < day ? 0 : toMin(hm(e.begin)), en = ymd(new Date(e.end)) > day ? 1440 : toMin(hm(e.end));
     timed.push({ title: evTitle(e), sub: (st === 0 && ymd(new Date(e.begin)) < day ? '' : fmtTime(hm(e.begin)) + '–') + fmtTime(hm(e.end)), start: st, end: Math.max(en, st + 20), color, busy: e.busy });
   });
+  if (day <= today()) doneOn(day).forEach(x => allDay.push({ title: x.title, sub: 'Done', color: null, busy: true }));
   hestiaItems(day, day).forEach(x => {
     const c = S.cards.find(c => c.id === x.id) || {}, bc = bucketColor(c.bucket);
     const tm = x.time || (c.slot === 'time' && c.remindAt ? c.remindAt : null);
@@ -899,16 +903,20 @@ function pushWidget() {
   const H = HN(); if (!H || !S) return;
   clearTimeout(widgetTimer);
   widgetTimer = setTimeout(() => {
-    // the widget can page 3 months back and 12 ahead
-    const t = today(), first = monthGrid(addMonths(t.slice(0, 7), -3))[0], last = addDays(t, 400);
-    // past days go on the grid only; marked repeat so the upcoming list skips them
-    const items = hestiaItems(t, last).concat(hestiaItems(first, addDays(t, -1)).filter(x => !x.overdue).map(x => ({ ...x, repeat: true })));
+    const t = today(), first = monthGrid(t.slice(0, 7))[0], last = addDays(t, 45);
+    const items = hestiaItems(first < t ? first : t, last);
+    // so the widget can page to any month: done history, far-off tasks, repeat rules and marker rules
+    const col = b => { const bc = bucketColor(b); return { c: bc.light, cd: bc.dark, o: b ? PALETTE[(S.buckets.find(x => x.id === b) || {}).color || 'gray'][3] : '#fff' }; };
+    const hist = S.completions.map(x => ({ d: x.date, t: x.title }));
+    const later = S.cards.filter(c => !c.done && c.type === 'task' && c.due && c.due > last).map(c => ({ d: c.due, t: c.title, ...col(c.bucket) }));
+    const rules = S.cards.filter(c => !c.done && c.type === 'recurring' && c.recur).map(c => ({ n: recurDue(c) < t ? t : recurDue(c), e: c.recur.every, s: (c.recur.skip || []).filter(d => d > last), t: c.title, ...col(c.bucket) }));
+    const mrules = S.markers.filter(m => !m.draft).map(m => ({ type: m.type, start: m.start || '', end: m.end || '', every: m.every || 0, days: m.days || [], on: m.on || 0, off: m.off || 0, add: m.add || [], skip: m.skip || [], c: paletteOf(m.color).light, cd: paletteOf(m.color).dark }));
     const modes = {}; (calList || []).forEach(c => modes[c.id] = calMode(c));
     items.forEach(x => { const bc = bucketColor(x.bucket); x.color = bc.light; x.colorDark = bc.dark; x.onColor = x.bucket ? PALETTE[(S.buckets.find(b => b.id === x.bucket) || {}).color || 'gray'][3] : '#fff'; delete x.bucket; });
     const shop = shopSummary(shopOpen().filter(x => !x.gift)); // gifts never reach the home screen
     const markers = {}; // Hestia's own markers; calendars set to Marker are read by the widget itself
     for (let d = first < t ? first : t; d <= last; d = addDays(d, 1)) { const ms = S.markers.filter(m => markerOn(m, d)); if (ms.length) markers[d] = ms.map(m => ({ k: m.type === 'trip' ? 'tint' : 'bar', c: paletteOf(m.color).light, cd: paletteOf(m.color).dark })); }
-    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, calModes: modes, items, shop, markers, theme: themePref() }) }).catch(() => {});
+    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, win: last, calModes: modes, items, shop, markers, hist, later, rules, mrules, theme: themePref() }) }).catch(() => {});
   }, 300);
 }
 async function takeWidgetActions() {

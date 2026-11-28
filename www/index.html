@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.6';
+const APP_VERSION = '2026.11.28.7';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -230,7 +230,8 @@ async function checkUpdate(manual) {
   try {
     const r = await fetch(UPDATE_URL + 'version.json?t=' + Date.now(), { cache: 'no-store' }); const v = await r.json();
     if (verCmp(v.version, APP_VERSION) > 0) {
-      const b = await U.download({ url: v.url, version: v.version, checksum: v.checksum }); // the updater refuses bundles without a SHA-256 checksum await U.next({ id: b.id }); updateState = 'ready'; window.__updateId = b.id;
+      // the updater refuses bundles without a SHA-256 checksum
+      const b = await U.download({ url: v.url, version: v.version, checksum: v.checksum }); await U.next({ id: b.id }); updateState = 'ready'; window.__updateId = b.id;
       toast('Update downloaded');
     } else updateState = 'latest';
   } catch (e) { updateState = manual ? 'error' : null; }

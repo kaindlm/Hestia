@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.9';
+const APP_VERSION = '2026.11.28.10';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -661,7 +661,7 @@ function overview(d, evOn, dueOverride) {
   if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup) return null;
   const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
     backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
-  const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : ''].filter(Boolean).join(' · ') || 'Nothing today · ' + ahead.length + ' coming up';
+  const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : '', backup].filter(Boolean).join(' · ') || (ahead.length ? ahead.length + ' coming up this week' : 'Nothing today');
   return { body, large };
 }
 async function doSchedule() {

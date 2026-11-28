@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.3';
+const APP_VERSION = '2026.11.28.4';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -624,14 +624,60 @@ async function setupNotifications() {
 }
 let schedTimer;
 function scheduleNotifications() { if (!notifReady) return; clearTimeout(schedTimer); schedTimer = setTimeout(doSchedule, 800); }
+/* ============ morning overview and calendar birthdays, all worked out on the phone ============ */
+const isBdayCal = c => /birthday/i.test((c && c.name) || '');
+const evDay = (e, last) => { const ms = last ? Math.max(e.begin, e.end - 1) : e.begin; return e.allDay ? new Date(ms).toISOString().slice(0, 10) : ymd(new Date(ms)); };
+const bdayName = e => /birthday/i.test(e.title || '') ? e.title : (e.title || 'Someone') + "'s birthday";
+async function scheduleEvents(from, to) {
+  const H = HN(); if (!H) return [];
+  try {
+    if (!calGranted) { const r = await H.calendarStatus(); calGranted = !!r.granted; } if (!calGranted) return [];
+    if (!calList) calList = (await H.listCalendars()).calendars || [];
+    const ids = calList.filter(c => calMode(c) !== 'hide' || isBdayCal(c)).map(c => c.id); if (!ids.length) return [];
+    const r = await H.listEvents({ from: parseYmd(from).getTime(), to: parseYmd(addDays(to, 1)).getTime(), calendarIds: ids });
+    return (r.events || []).map(e => { const cal = calList.find(c => c.id === e.calendarId) || {}, mode = calMode(cal);
+      return { ...e, busy: mode === 'busy', marker: mode === 'marker', hidden: mode === 'hide', bday: !!e.allDay && (isBdayCal(cal) || /birthday/i.test(e.title || '')) }; });
+  } catch (e) { return []; }
+}
+function overview(d, evOn, dueOverride) {
+  const evTime = e => e.allDay ? '' : fmtTime(hm(e.begin)) + ' ';
+  const due = dueOverride || S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (d === today() ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
+  const todo = due.map(c => (c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) + ' ' : '') + c.title);
+  const dayEvs = evOn(d).filter(e => !e.hidden && !e.marker && !e.bday);
+  const evLines = dayEvs.map(e => e.busy ? 'Busy ' + (e.allDay ? 'all day' : fmtTime(hm(e.begin)) + '–' + fmtTime(hm(e.end))) : evTime(e) + (e.title || '(No title)'));
+  const marks = S.markers.filter(m => !m.draft && markerOn(m, d)).map(m => m.name);
+  const bdays = evOn(d).filter(e => e.bday).map(bdayName);
+  const ahead = [];
+  for (let i = 1; i <= 7; i++) {
+    const x = addDays(d, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short' });
+    evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
+    S.cards.filter(c => !c.done && c.type === 'task' && c.due === x).forEach(c => ahead.push(dn + ': ' + c.title));
+  }
+  if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length) return null;
+  const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
+    ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
+  const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : ''].filter(Boolean).join(' · ') || 'Nothing today · ' + ahead.length + ' coming up';
+  return { body, large };
+}
 async function doSchedule() {
   const LN = plug('LocalNotifications'); if (!LN || !S) return;
   try {
     const pend = await LN.getPending(); if (pend.notifications.length) await LN.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
     const list = [], now = new Date(), t = today(); let nid = 1000;
     const slots = S.settings.checkins;
+    const evs = await scheduleEvents(t, addDays(t, 22)), evOn = d => evs.filter(e => evDay(e, false) <= d && d <= evDay(e, true));
+    const morning = d => { const at = parseYmd(d); const [h, m] = slots[0].split(':').map(Number); at.setHours(h, m, 0, 0); return at; };
+    // phone calendar birthdays: the day before and the day of, at the morning check-in
+    const seen = new Set();
+    evs.filter(e => e.bday).forEach(e => {
+      const d = evDay(e, false), key = d + (e.title || ''); if (seen.has(key)) return; seen.add(key);
+      [[addDays(d, -1), 'Tomorrow'], [d, 'Today']].forEach(([on, when]) => { const at = morning(on); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: when + ': ' + bdayName(e), body: fmtDateL(d), schedule: { at, allowWhileIdle: true } }); });
+    });
     for (let day = 0; day < 14; day++) {
       const d = addDays(t, day);
+      // the morning overview replaces the plain morning check-in
+      const ov = overview(d, evOn, (S.settings.pausedUntil && d <= S.settings.pausedUntil) ? [] : null), mat = morning(d);
+      if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true } });
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
       const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
       const byTime = {};
@@ -645,6 +691,7 @@ async function doSchedule() {
         if (at <= now) return;
         due.filter(c => c.nudge === 'persistent').forEach(c => list.push({ id: nid++, channelId: 'pinned', title: c.title, body: (c.bucket ? bucketName(c.bucket) + ' · ' : '') + 'tap Done or Not today', schedule: { at, allowWhileIdle: true }, ongoing: true, autoCancel: false, actionTypeId: 'answer', extra: { cardId: c.id } }));
         const rest = due.filter(c => c.nudge !== 'persistent');
+        if (tm === slots[0]) return; // covered by Your day
         if (rest.length === 1) list.push({ id: nid++, channelId: 'nudges', title: rest[0].title, body: bucketName(rest[0].bucket), schedule: { at, allowWhileIdle: true }, actionTypeId: 'answer', extra: { cardId: rest[0].id } });
         else if (rest.length > 1) list.push({ id: nid++, channelId: 'nudges', title: rest.length + ' things due', body: rest.slice(0, 3).map(c => c.title).join(', ') + (rest.length > 3 ? '…' : ''), schedule: { at, allowWhileIdle: true } });
       });
@@ -703,7 +750,7 @@ function monthGrid(ym) {
   return days;
 }
 function calMode(cal) {
-  const m = S.settings.calModes[cal.id];
+  const m = (S.settings.calModes || {})[cal.id];
   if (m) return m;
   const t = cal.accountType || '';
   if (/google/i.test(t)) return 'show';
@@ -1726,7 +1773,7 @@ async function act(a, el, ev) {
     case 'mknopause': { const m = S.markers.find(x => x.id === id); if (m) { m.pausePrompted = true; save(); render(); } break; }
     case 'theme': { setMeta({ theme: v }); applyTheme(); render(); pushWidget(); break; }
     case 'bcolor': { const b = S.buckets.find(x => x.id === id); if (b) { b.color = v; save(); render(); } break; }
-    case 'calmode': { S.settings.calModes[id] = v; save(); evCache = {}; render(); loadEvents(); break; }
+    case 'calmode': { (S.settings.calModes = S.settings.calModes || {})[id] = v; save(); evCache = {}; render(); loadEvents(); break; }
   }
 }
 function readPerson(p) {

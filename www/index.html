@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.28.12';
+const APP_VERSION = '2026.11.29.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -452,6 +452,13 @@ function knownStores() {
   S.shop.forEach(x => x.store && set.add(x.store)); S.cards.forEach(c => c.store && set.add(c.store));
   return [...set].sort((a, b) => a.localeCompare(b));
 }
+// stores already used on the list or on cards, most used first
+function usedStores() {
+  const n = {}; S.shop.concat(S.cards).forEach(x => { if (x.store) n[x.store] = (n[x.store] || 0) + 1; });
+  if (shopPick && !n[shopPick]) n[shopPick] = 0;
+  return Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b));
+}
+let shopPick = '';
 const storeDatalist = () => `<datalist id="storelist">${knownStores().map(st => `<option value="${esc(st)}">`).join('')}</datalist>`;
 function findStore(text) {
   for (const st of STORES) {
@@ -659,10 +666,11 @@ function overview(d, evOn, dueOverride) {
   // Sundays: a nudge to make a backup, or with weekly backups on, to copy one off the phone about once a month
   const mt = meta(), sun = parseYmd(d).getDay() === 0, stale = x => x ? diffDays(d, x) >= 30 : diffDays(d, S.created || d) >= 7;
   const backup = !sun ? '' : S.settings.autoBackupPass ? (stale(mt.lastShared) ? 'Save a backup to Drive' : '') : (stale(mt.lastBackup) ? 'Back up Hestia' : '');
-  if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup) return null;
+  const fit = atlasLines(d);
+  if (!todo.length && !evLines.length && !marks.length && !bdays.length && !ahead.length && !backup && !fit.length) return null;
   const large = [bdays.length ? bdays.join(', ') : '', marks.join(', '), todo.length ? 'To do: ' + todo.join(', ') : '', evLines.length ? 'Calendar: ' + evLines.join(', ') : '',
-    backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
-  const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : '', backup].filter(Boolean).join(' · ') || (ahead.length ? ahead.length + ' coming up this week' : 'Nothing today');
+    ...fit, backup, ahead.length ? 'Coming up\n' + ahead.slice(0, 8).join('\n') + (ahead.length > 8 ? '\n+' + (ahead.length - 8) + ' more' : '') : ''].filter(Boolean).join('\n');
+  const body = [bdays[0], marks.join(', '), todo.length ? todo.length + ' to do' : '', evLines.length ? evLines.length + ' on the calendar' : '', fit.includes('Weigh yourself') ? 'Weigh yourself' : '', backup].filter(Boolean).join(' · ') || fit[0] || (ahead.length ? ahead.length + ' coming up this week' : 'Nothing today');
   return { body, large };
 }
 async function doSchedule() {
@@ -838,7 +846,7 @@ async function loadEvents() {
 }
 function eventsOn(day) { return eventsOnAll(day).filter(e => !e.marker); }
 function eventsOnAll(day) {
-  const days = monthGrid(calMonth), list = evCache[days[0] + days[days.length - 1]] || [];
+  const days = monthGrid(calMonth), list = (evCache[days[0] + days[days.length - 1]] || []).concat(atlasEvents());
   return list.filter(e => {
     if (e.allDay) { const s = new Date(e.begin).toISOString().slice(0, 10), en = new Date(e.end - 1).toISOString().slice(0, 10); return day >= s && day <= en; }
     const s = ymd(new Date(e.begin)), en = ymd(new Date(e.end - 1)); return day >= s && day <= en;
@@ -986,6 +994,36 @@ function completeQuiet(c) {
   else { c.done = true; c.doneAt = t; }
 }
 let nativeHooked = false;
+/* ============ Atlas (lifting app on this phone): weight pace, last weigh-in, workout days ============ */
+const YMD = /^\d{4}-\d{2}-\d{2}$/, ATLAS_ZONES = ['on', 'lowish', 'highish', 'low', 'high'];
+function cleanAtlas(o) {
+  if (!o || typeof o !== 'object' || !YMD.test(o.made || '')) return null;
+  return { made: o.made, last: YMD.test(o.last || '') ? o.last : null, zone: ATLAS_ZONES.includes(o.zone) ? o.zone : null, words: o.zone && typeof o.words === 'string' ? o.words.slice(0, 30) : null,
+    cal: Number.isFinite(+o.cal) ? Math.max(-400, Math.min(400, Math.round(+o.cal))) : 0,
+    workouts: (Array.isArray(o.workouts) ? o.workouts : []).filter(w => w && YMD.test(w.d || '')).slice(-400).map(w => ({ d: w.d, n: String(w.n || 'Workout').slice(0, 40) })) };
+}
+async function atlasRead() {
+  const H = HN(); if (!H || !H.readAtlas || !S) return;
+  try {
+    const r = await H.readAtlas(); if (!r || !r.json) return;
+    const a = cleanAtlas(JSON.parse(r.json)); if (!a || JSON.stringify(a) === JSON.stringify(S.atlas || null)) return;
+    S.atlas = a; save(); render(); scheduleNotifications();
+  } catch (e) { console.warn('atlas', e); }
+}
+function atlasLines(d) {
+  const a = S.atlas; if (!a) return [];
+  const out = [];
+  if (a.words && diffDays(d, a.made) <= 14) out.push('Weight: ' + a.words + (a.cal ? ', about ' + Math.abs(a.cal) + (a.cal > 0 ? ' more' : ' fewer') + ' calories a day' : ''));
+  if (a.last && diffDays(d, a.last) >= 3) out.push('Weigh yourself');
+  return out;
+}
+let atlasEvCache = null;
+function atlasEvents() {
+  const a = S && S.atlas; if (!a || !a.workouts.length) return [];
+  if (atlasEvCache && atlasEvCache.src === a) return atlasEvCache.list;
+  const list = a.workouts.map(w => { const [y, m, dd] = w.d.split('-').map(Number), b = Date.UTC(y, m - 1, dd); return { id: 'atlas-' + w.d + w.n, title: w.n, allDay: true, begin: b, end: b + 864e5, color: 0x8a5a44, calendarName: 'Atlas', atlas: true }; });
+  atlasEvCache = { src: a, list }; return list;
+}
 async function nativeOpen() {
   const H = HN(); if (!H) return;
   try { const r = await H.calendarStatus(); calGranted = !!r.granted; } catch {}
@@ -1211,6 +1249,7 @@ function renderShop() {
   return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Shopping</h1><div class="sub">${sm.count ? sm.count + (sm.count === 1 ? ' item' : ' items') + (sm.stores ? ' at ' + sm.stores + (sm.stores === 1 ? ' store' : ' stores') : '') : 'Nothing on the list'}</div></header>
   <main class="wrap">
     <div class="row"><input class="i" id="shopAdd" placeholder="Add item" style="flex:1"><button class="btn primary" data-a="shopadd">Add</button></div>${storeDatalist()}
+    <div class="chips" style="margin-top:8px">${usedStores().map(st => `<button class="chip ${st === shopPick ? 'on' : ''}" data-a="shoppick" data-v="${esc(st)}">${esc(st)}</button>`).join('')}<button class="chip" data-a="sheet" data-v="newstore">+ Store</button></div>
     <div class="row" style="margin-top:8px"><button class="btn small ghost" data-a="sheet" data-v="shoppaste">Paste a list</button></div>
     ${groups.map(([k, xs]) => `<div class="section-label">${k ? esc(xs[0].store) : 'Any store'} <span class="muted" style="font-weight:400">${xs.length}</span></div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${xs.map(x => `<div class="check"><input type="checkbox" data-a="shopbuy" data-id="${x.id}" aria-label="Bought ${esc(x.name)}"><span data-a="shopitem" data-id="${x.id}">${esc(x.name)}${shopMeta(x) ? `<br><span class="muted small">${shopMeta(x)}</span>` : ''}</span></div>`).join('')}</div>`).join('') || ''}
     ${recent.length ? `<div class="section-label">Recently bought</div><div class="stack small">${recent.map(x => `<div class="row between"><span data-a="shopitem" data-id="${x.id}" style="min-width:0;overflow-wrap:anywhere">${esc(x.name)} <span class="muted">${x.every ? 'back on the list ' + fmtDateL(addDays(x.boughtAt, x.every)) : fmtDateL(x.boughtAt)}</span></span><button class="btn small ghost" data-a="shopagain" data-id="${x.id}">Add again</button></div>`).join('')}</div>` : ''}
@@ -1467,6 +1506,9 @@ const SHEETS = {
     <div class="stack"><input class="i" type="password" id="ab_pass" autofocus placeholder="Passphrase (8+ characters)" autocomplete="new-password"><input class="i" type="password" id="ab_pass2" placeholder="Repeat passphrase" autocomplete="new-password">
     <div class="err" id="ab_err"></div><button class="btn primary" data-a="saveautobk">Turn on</button></div>`;
   },
+  newstore() {
+    return `<h2>New store</h2><div class="stack"><input class="i" id="ns_name" list="storelist" placeholder="Store" autofocus autocomplete="off">${storeDatalist()}<button class="btn primary" data-a="savestore">Use this store</button></div>`;
+  },
   restore() {
     return `<h2>Restore backup</h2><p class="small muted" style="margin:0 0 10px">This replaces everything in the app with the backup.</p>
     <div class="stack"><input class="i" type="file" id="rs_file" accept=".json,application/json,text/plain"><textarea class="i" id="rs_text" placeholder="Or paste backup text"></textarea>
@@ -1618,10 +1660,12 @@ async function act(a, el, ev) {
     }
     case 'promote': if (card) { card.type = 'task'; save(); render(); toast('Moved to tasks'); } break;
     case 'storedone': if (card) { completeCard(card); } break;
+    case 'shoppick': shopPick = shopPick === el.dataset.v ? '' : el.dataset.v; render(); break;
+    case 'savestore': { const n = val('ns_name').trim().slice(0, 40); if (!n) break; shopPick = normStore(n); closeSheet(); const inp = document.getElementById('shopAdd'); if (inp) inp.focus(); break; }
     case 'shopadd': {
       const t = val('shopAdd').trim(); if (!t) return;
       const pc = parseCapture(SHOP_VERB.test(t) ? t : 'buy ' + t); // picks up "Saturday 10am" as a reminder
-      const items = expandShop([pc]).filter(y => y.title).map(y => ({ name: y.title, qty: y.qty || '', store: y.store, remindDate: y.remindDate || null, remindAt: y.remindAt || null, gift: !!y.gift }));
+      const items = expandShop([pc]).filter(y => y.title).map(y => ({ name: y.title, qty: y.qty || '', store: y.store || shopPick, remindDate: y.remindDate || null, remindAt: y.remindAt || null, gift: !!y.gift }));
       items.forEach(y => S.shop.push(newShop(y)));
       save(); render(); const inp = document.getElementById('shopAdd'); if (inp) inp.focus();
       toast(items.length === 1 ? 'Added' : items.length + ' added'); break;
@@ -1914,7 +1958,7 @@ function afterOpen() {
   // yearly birthday cards roll forward
   S.people.forEach(p => { const c = S.cards.find(x => x.personId === p.id && x.kind === 'birthday'); if (c && c.done && p.birthday && c.due < t) { c.due = nextAnnual(p.birthday); c.done = false; } });
   shopTick();
-  S.lastOpen = t; save(); render(); setupNotifications(); weatherCheck(); nativeOpen(); autoBackup();
+  S.lastOpen = t; save(); render(); setupNotifications(); weatherCheck(); nativeOpen(); autoBackup(); atlasRead();
 }
 async function boot() {
   try { const U = plug('CapacitorUpdater'); if (U) U.notifyAppReady(); } catch {}
@@ -1963,7 +2007,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); if (S) saveNow(); }
   else if (hiddenAt && sessionKey && Date.now() - hiddenAt > (S ? S.settings.lockMinutes : 5) * 60000) lockNow();
   else if (S && S.lastOpen !== today()) afterOpen();
-  else if (S) { takeWidgetActions(); evCache = {}; loadEvents(); scheduleNotifications(); } // calendar changes reach the morning overview
+  else if (S) { takeWidgetActions(); evCache = {}; loadEvents(); scheduleNotifications(); atlasRead(); } // calendar changes reach the morning overview
   if (!document.hidden && Date.now() - lastUpdateCheck > 6 * 3600e3) checkUpdate(false);
 });
 if (native && plug('App')) plug('App').addListener('backButton', () => { if (!back()) plug('App').exitApp(); });

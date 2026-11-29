@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.29.1';
+const APP_VERSION = '2026.11.29.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -334,14 +334,14 @@ function defaultState() {
     v: 1, created: t, lastOpen: t, seedCleared: true,
     settings: { checkins: ['07:00', '17:30', '20:00'], pausedUntil: null, pausedFrom: null, weatherOn: false, zip: '', lat: null, lon: null, place: '', lastWeather: null, lockMinutes: 5 },
     buckets: BUCKETS.map((b, i) => ({ ...b, order: i, color: BUCKET_COLORS[b.id] || 'gray' })),
-    cards: [], people: [], funds: [], templates: [], completions: [], shop: [], markers: [], spaces: [{ id: 'outside', name: 'Outside', parent: null, entries: [] }]
+    cards: [], people: [], funds: [], templates: [], completions: [], shop: [], todos: [], markers: [], spaces: [{ id: 'outside', name: 'Outside', parent: null, entries: [] }]
   };
   return s;
 }
 function migrate(s) {
   s.settings = Object.assign(defaultState().settings, s.settings || {});
   s.settings.calModes = s.settings.calModes || {};
-  ['cards', 'people', 'funds', 'templates', 'completions', 'shop', 'markers'].forEach(k => s[k] = s[k] || []);
+  ['cards', 'people', 'funds', 'templates', 'completions', 'shop', 'markers', 'todos'].forEach(k => s[k] = s[k] || []);
   if (!s.seedCleared) { // remove the sample cards from the first preview if untouched
     const seeds = ["brush the dog's teeth", "reorder the cat's prescription food", 'garage rot repair'];
     s.cards = s.cards.filter(c => !(seeds.includes(c.title.toLowerCase()) && c.created === s.created && !(c.recur && c.recur.lastDone) && !(c.checklist || []).some(x => x.done)));
@@ -624,6 +624,7 @@ async function setupNotifications() {
     ] });
     LN.addListener('localNotificationActionPerformed', ev => {
       if (ev.notification && ev.notification.extra && ev.notification.extra.shopId) { if (S) go('shop'); return; }
+      if (ev.notification && ev.notification.extra && ev.notification.extra.todoId) { if (S) go('today'); return; }
       const id = ev.notification && ev.notification.extra && ev.notification.extra.cardId;
       const c = id && S && S.cards.find(x => x.id === id);
       if (!c) return;
@@ -714,6 +715,11 @@ async function doSchedule() {
       const d = addDays(c.due, -n); if (d < t) return; const at = parseYmd(d); const [rh, rm] = (c.slot === 'time' && c.remindAt ? c.remindAt : '09:00').split(':').map(Number); at.setHours(rh, rm, 0, 0); if (at <= now) return;
       list.push({ id: nid++, channelId: 'nudges', title: c.title, body: (n === 1 ? 'Tomorrow' : 'In ' + n + ' days') + ' · ' + fmtDate(c.due), schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } });
     }));
+    // to-do reminders
+    S.todos.filter(x => x.remindDate).forEach(x => {
+      const at = parseYmd(x.remindDate); const [h, m] = (x.remindAt || S.settings.checkins[0]).split(':').map(Number); at.setHours(h, m, 0, 0);
+      if (at > now) list.push({ id: nid++, channelId: 'nudges', title: x.title, body: 'To do', schedule: { at, allowWhileIdle: true }, extra: { todoId: x.id } });
+    });
     // shopping reminders, only on items that have one. Gift items stay discreet on the lock screen.
     S.shop.filter(x => !x.bought && x.remindDate).forEach(x => {
       const at = parseYmd(x.remindDate); const [h, m] = (x.remindAt || S.settings.checkins[0]).split(':').map(Number); at.setHours(h, m, 0, 0);
@@ -1117,6 +1123,7 @@ function renderToday() {
     ${paused() ? `<div class="banner"><span>Recurring cards paused until ${fmtDate(S.settings.pausedUntil)}</span><button class="btn small" data-a="unpause">Resume</button></div>` : ''}
     ${S.settings.lastWeather && S.settings.lastWeather.rain >= .25 && S.settings.lastWeather.date === t ? `<div class="banner"><span>${S.settings.lastWeather.rain} in of rain. Watering cards moved to tomorrow.</span></div>` : ''}
     ${tripBanner()}${markerToday()}${freeLine()}
+    ${todoCard()}
     <div class="strip">${strip}</div>
     <div class="section-label">${items.length ? items.length + (items.length === 1 ? ' thing' : ' things') : 'Nothing due'}</div>
     <div class="stack">${shown.map(x => cardRow(x.c, x.kind, x.over)).join('') || (S.cards.length ? '<div class="empty">Clear for today</div>' : `<div class="card" style="flex-direction:column;align-items:stretch;gap:10px"><div class="title">Nothing here yet</div><div class="row" style="flex-wrap:wrap"><button class="btn primary" data-a="capture">Quick add</button><button class="btn" data-a="sheet" data-v="dump">Brain dump</button><button class="btn" data-a="sheet" data-v="templates">Project from template</button><button class="btn" data-a="sheet" data-v="starter">Home maintenance set</button></div></div>`)}</div>
@@ -1225,6 +1232,14 @@ function renderLists() {
   </main>`;
 }
 
+/* ============ quick to-dos: single items, no date or bucket ============ */
+const TODO_RE = /^\s*(?:to[\s-]?do)\b[\s:,-]*/i;
+function todoCard() {
+  const rows = S.todos.map(x => `<div class="check"><input type="checkbox" data-a="tododone" data-id="${x.id}" aria-label="Done: ${esc(x.title)}"><span data-a="todoitem" data-id="${x.id}" style="cursor:pointer">${esc(x.title)}${x.remindDate ? `<br><span class="muted small">${fmtDate(x.remindDate)}${x.remindAt ? ' ' + fmtTime(x.remindAt) : ''}</span>` : ''}</span></div>`).join('');
+  return `<div class="section-label">To do</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${rows}
+    <div class="row" style="padding:8px 0;gap:6px"><input class="i" id="todoAdd" placeholder="Add a to-do" style="flex:1" autocomplete="off"><button class="btn" data-a="todoadd">Add</button></div></div>`;
+}
+function addTodo(title) { title = title.trim().slice(0, 200); if (!title) return false; title = title[0].toUpperCase() + title.slice(1); S.todos.push({ id: uid(), title, created: today(), remindDate: null, remindAt: null }); save(); return true; }
 function shopTodayCard() {
   const sm = shopSummary(shopOpen());
   return `<div class="section-label">Shopping</div><div class="card tap" data-a="tab" data-v="shop" role="button" tabindex="0"><div class="body"><div class="title">${sm.count ? sm.count + (sm.count === 1 ? ' item' : ' items') + ' on the list' : 'List is empty'}</div><div class="meta">${[sm.store ? `${esc(sm.store)} ${sm.storeCount}` : '', sm.stores > 1 ? `${sm.stores - 1} more ${sm.stores === 2 ? 'store' : 'stores'}` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('<span aria-hidden="true">·</span>')}</div></div><span class="chev" aria-hidden="true">›</span></div>`;
@@ -1506,6 +1521,13 @@ const SHEETS = {
     <div class="stack"><input class="i" type="password" id="ab_pass" autofocus placeholder="Passphrase (8+ characters)" autocomplete="new-password"><input class="i" type="password" id="ab_pass2" placeholder="Repeat passphrase" autocomplete="new-password">
     <div class="err" id="ab_err"></div><button class="btn primary" data-a="saveautobk">Turn on</button></div>`;
   },
+  todo(d) {
+    const x = S.todos.find(y => y.id === d.id); if (!x) return '<p>Not found.</p>';
+    return `<h2>To do</h2><div class="stack" style="margin-top:8px">
+      <input class="i" id="td_title" value="${esc(x.title)}">
+      <div class="grid2"><label class="f">Remind me on<input class="i" type="date" id="td_date" value="${x.remindDate || ''}"></label><label class="f">At<input class="i" type="time" id="td_time" value="${x.remindAt || ''}"></label></div>
+      <div class="row" style="margin-top:6px"><button class="btn primary" data-a="savetodo" data-id="${x.id}" style="flex:1">Save</button><button class="btn danger" data-a="deltodo" data-id="${x.id}">Delete</button></div></div>`;
+  },
   newstore() {
     return `<h2>New store</h2><div class="stack"><input class="i" id="ns_name" list="storelist" placeholder="Store" autofocus autocomplete="off">${storeDatalist()}<button class="btn primary" data-a="savestore">Use this store</button></div>`;
   },
@@ -1587,6 +1609,7 @@ async function act(a, el, ev) {
     case 'step': if (card) completeCard(card, { step: el.dataset.step }); break;
     case 'parse': {
       const text = val('capText').trim(); if (!text) return;
+      if (!text.includes('\n') && TODO_RE.test(text) && addTodo(text.replace(TODO_RE, ''))) { closeSheet(); toast('Added to To do'); break; }
       const lines = splitDump(text);
       const onDay = sheetData && sheetData.date;
       openSheet('drafts', { drafts: expandShop((lines.length > 1 && text.includes('\n') ? lines : [text]).map(l => parseCapture(l))).map(x => onDay && !x.due && x.type === 'task' ? { ...x, due: onDay, questions: (x.questions || []).filter(q => q.key !== 'weekday' && q.key !== 'dom') } : x) });
@@ -1660,6 +1683,11 @@ async function act(a, el, ev) {
     }
     case 'promote': if (card) { card.type = 'task'; save(); render(); toast('Moved to tasks'); } break;
     case 'storedone': if (card) { completeCard(card); } break;
+    case 'todoitem': openSheet('todo', { id }); break;
+    case 'todoadd': { const inp = document.getElementById('todoAdd'); if (inp && addTodo(inp.value)) { render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }
+    case 'tododone': { const x = S.todos.find(y => y.id === id); if (!x) return; S.todos = S.todos.filter(y => y !== x); S.completions.push({ todoId: x.id, date: today(), title: x.title }); if (S.completions.length > 20000) S.completions.splice(0, S.completions.length - 20000); save(); scheduleNotifications(); setTimeout(render, 250); toast('Done'); break; }
+    case 'savetodo': { const x = S.todos.find(y => y.id === id); if (!x) return; x.title = val('td_title').trim().slice(0, 200) || x.title; x.remindDate = val('td_date') || null; x.remindAt = x.remindDate ? val('td_time') || null : null; save(); scheduleNotifications(); closeSheet(); toast(x.remindDate ? 'Reminder set for ' + fmtDate(x.remindDate) : 'Saved'); break; }
+    case 'deltodo': if (armedOk(el)) { S.todos = S.todos.filter(y => y.id !== id); save(); scheduleNotifications(); closeSheet(); toast('Deleted'); } break;
     case 'shoppick': shopPick = shopPick === el.dataset.v ? '' : el.dataset.v; render(); break;
     case 'savestore': { const n = val('ns_name').trim().slice(0, 40); if (!n) break; shopPick = normStore(n); closeSheet(); const inp = document.getElementById('shopAdd'); if (inp) inp.focus(); break; }
     case 'shopadd': {
@@ -1976,7 +2004,7 @@ document.addEventListener('click', ev => {
   const a = el.dataset.a;
   if (a === 'unlockkey') { unlockKey(el.dataset.v); return; }
   if (!S) return;
-  if (el.type === 'checkbox' && !['togglestep', 'ideabought', 'storedone', 'weatheron', 'shopbuy'].includes(a)) return;
+  if (el.type === 'checkbox' && !['togglestep', 'ideabought', 'storedone', 'weatheron', 'shopbuy', 'tododone'].includes(a)) return;
   if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
   if (el.tagName === 'SELECT') return;
   act(a, el, ev);
@@ -2000,6 +2028,7 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && (ev.target.id === 'hValue' || ev.target.id === 'hLabel')) { ev.preventDefault(); const b = document.querySelector('[data-a="haddentry"]'); if (b) act('haddentry', b); }
   if (ev.key === 'Escape' && sheet) closeSheet();
   if (ev.key === 'Enter' && ev.target.id === 'capText' && !ev.shiftKey) { ev.preventDefault(); act('parse', ev.target); }
+  if (ev.key === 'Enter' && ev.target.id === 'todoAdd') { ev.preventDefault(); act('todoadd', ev.target); }
   if (ev.key === 'Enter' && ev.target.id === 'shopAdd') { ev.preventDefault(); act('shopadd', ev.target); }
 });
 let hiddenAt = null;

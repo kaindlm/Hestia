@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.29.2';
+const APP_VERSION = '2026.11.29.3';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1486,8 +1486,8 @@ const SHEETS = {
       ${p.facts.map(f => `<div class="check"><span><b>${esc(f.label)}</b>: ${esc(f.value)} <span class="muted small">checked ${fmtDateL(f.checked)}</span></span><button class="btn small ghost" data-a="factcheck" data-id="${p.id}" data-v="${f.id}">Still right</button><button class="btn small ghost danger" data-a="delfact" data-id="${p.id}" data-v="${f.id}" aria-label="Remove">×</button></div>`).join('') || ''}
       <div class="grid2"><input class="i" id="f_label" placeholder="Label (shoe size)"><input class="i" id="f_value" placeholder="Value (7T)"></div><button class="btn" data-a="addfact" data-id="${p.id}">Add detail</button>
       <div class="section-label">Gift and gesture ideas</div>
-      ${p.ideas.map(i => `<label class="check ${i.bought ? 'done' : ''}"><input type="checkbox" data-a="ideabought" data-id="${p.id}" data-v="${i.id}" ${i.bought ? 'checked' : ''}><span>${esc(i.text)}${i.cost ? ' <span class="num muted">' + money(i.cost) + '</span>' : ''}</span>${!i.bought ? (() => { const li = linkedShop({ personId: p.id, ideaId: i.id }); return `<button class="btn small ${li ? '' : 'ghost'}" data-a="ideashop" data-id="${p.id}" data-v="${i.id}">${li ? 'On list' : 'To list'}</button>`; })() : ''}</label>`).join('') || ''}
-      <div class="grid2" style="grid-template-columns:2fr 1fr"><input class="i" id="i_text" placeholder="Idea"><input class="i num" id="i_cost" type="number" min="0" placeholder="$"></div><button class="btn" data-a="addidea" data-id="${p.id}">Add idea</button>
+      ${p.ideas.map(i => `<label class="check ${i.bought ? 'done' : ''}"><input type="checkbox" data-a="ideabought" data-id="${p.id}" data-v="${i.id}" ${i.bought ? 'checked' : ''}><span>${esc(i.text)}${i.cost ? ' <span class="num muted">' + money(i.cost) + '</span>' : ''}</span>${!i.bought ? (() => { const li = linkedShop({ personId: p.id, ideaId: i.id }); return `<button class="btn small ${li ? '' : 'ghost'}" data-a="ideashop" data-id="${p.id}" data-v="${i.id}">${li ? 'On list' : 'To list'}</button>`; })() : ''}</label><input class="i" id="in_${i.id}" value="${esc(i.note || '')}" placeholder="Notes" style="margin:0 0 8px 34px;width:calc(100% - 34px);min-height:36px;padding:6px 10px;font-size:14px">`).join('') || ''}
+      <div class="grid2" style="grid-template-columns:2fr 1fr"><input class="i" id="i_text" placeholder="Idea"><input class="i num" id="i_cost" type="number" min="0" placeholder="$"></div><input class="i" id="i_note" placeholder="Notes"><button class="btn" data-a="addidea" data-id="${p.id}">Add idea</button>
       <p class="small muted">Spent this year: ${money(p.ideas.filter(i => i.bought && (i.boughtAt || '').startsWith(y)).reduce((a, i) => a + (+i.cost || 0), 0))}${p.giftBudget ? ' of ' + money(p.giftBudget) : ''}</p>
       <div class="row"><button class="btn primary" data-a="saveperson" data-id="${p.id}" style="flex:1">Save</button></div></div>`;
   },
@@ -1763,7 +1763,7 @@ async function act(a, el, ev) {
     case 'addfact': { const p = S.people.find(x => x.id === id); const l = val('f_label').trim(), vv = val('f_value').trim(); if (!l || !vv) return; readPerson(p); p.facts.push({ id: uid(), label: l, value: vv, checked: today() }); save(); renderSheet(); break; }
     case 'factcheck': { const p = S.people.find(x => x.id === id); readPerson(p); const f = p.facts.find(x => x.id === v); f.checked = today(); save(); renderSheet(); break; }
     case 'delfact': { const p = S.people.find(x => x.id === id); if (!armedOk(el)) return; readPerson(p); p.facts = p.facts.filter(x => x.id !== v); save(); renderSheet(); break; }
-    case 'addidea': { const p = S.people.find(x => x.id === id); const t = val('i_text').trim(); if (!t) return; readPerson(p); p.ideas.push({ id: uid(), text: t, cost: parseFloat(val('i_cost')) || 0, bought: false }); save(); renderSheet(); break; }
+    case 'addidea': { const p = S.people.find(x => x.id === id); const t = val('i_text').trim(); if (!t) return; readPerson(p); p.ideas.push({ id: uid(), text: t, cost: parseFloat(val('i_cost')) || 0, note: val('i_note').trim().slice(0, 300), bought: false }); save(); renderSheet(); break; }
     case 'ideabought': { const p = S.people.find(x => x.id === id); readPerson(p); const i = p.ideas.find(x => x.id === v); i.bought = el.checked; i.boughtAt = el.checked ? today() : null; { const li = linkedShop({ personId: p.id, ideaId: i.id }); if (li) setShopBought(li, el.checked); } save(); renderSheet(); break; }
     case 'saveperson': { const p = S.people.find(x => x.id === id); readPerson(p); syncBirthdayCard(p); closeSheet(); save(); toast('Saved'); break; }
     case 'newfund': openSheet('fund', {}); break;
@@ -1871,6 +1871,7 @@ async function act(a, el, ev) {
 function readPerson(p) {
   if (!document.getElementById('p_name')) return;
   p.name = val('p_name').trim(); p.birthday = val('p_bd'); p.giftBudget = parseFloat(val('p_budget')) || 0;
+  p.ideas.forEach(i => { const el = document.getElementById('in_' + i.id); if (el) i.note = el.value.trim().slice(0, 300); });
 }
 function syncBirthdayCard(p) {
   if (!p.birthday) return;

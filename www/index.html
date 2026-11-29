@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.29.5';
+const APP_VERSION = '2026.11.29.6';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -994,14 +994,14 @@ function pushWidget() {
     const shop = shopSummary(shopOpen().filter(x => !x.gift)); // gifts never reach the home screen
     const markers = {}; // Hestia's own markers; calendars set to Marker are read by the widget itself
     for (let d = first < t ? first : t; d <= last; d = addDays(d, 1)) { const ms = S.markers.filter(m => markerOn(m, d)); if (ms.length) markers[d] = ms.map(m => ({ k: m.type === 'trip' ? 'tint' : 'bar', c: paletteOf(m.color).light, cd: paletteOf(m.color).dark })); }
-    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, win: last, calModes: modes, items, shop, markers, hist, later, rules, mrules, theme: themePref() }) }).catch(() => {});
+    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, win: last, calModes: modes, items, todos: S.todos.map(x => ({ id: x.id, title: x.title })), shop, markers, hist, later, rules, mrules, theme: themePref() }) }).catch(() => {});
   }, 300);
 }
 async function takeWidgetActions() {
   const H = HN(); if (!H || !S) return;
   try {
     const r = await H.takeWidgetActions(); const ids = r.done || [];
-    let n = 0; ids.forEach(id => { const c = S.cards.find(x => x.id === id); if (c && !c.done && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
+    let n = 0; ids.forEach(id => { const td = S.todos.find(x => x.id === id); if (td) { S.todos = S.todos.filter(x => x !== td); S.completions.push({ todoId: td.id, date: today(), title: td.title }); n++; return; } const c = S.cards.find(x => x.id === id); if (c && !c.done && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
     if (n) { save(); render(); toast(n + ' done from the widget'); }
   } catch (e) {}
 }
@@ -1045,7 +1045,11 @@ async function nativeOpen() {
   const H = HN(); if (!H) return;
   try { const r = await H.calendarStatus(); calGranted = !!r.granted; } catch {}
   await takeWidgetActions(); loadEvents(); pushWidget();
-  const handle = target => { if (target === 'calendar') go('calendar'); else if (target === 'capture') openSheet('capture'); else if (target === 'today') go('today'); else if (target === 'shop') go('shop'); };
+  const handle = target => { const tg = String(target || ''), tid = tg.slice(5);
+    if (tg.startsWith('card:')) { if (S.cards.some(c => c.id === tid)) { go('today'); openSheet('card', { id: tid }); } else go('today'); return; }
+    if (tg.startsWith('todo:')) { go('today'); if (S.todos.some(x => x.id === tid)) openSheet('todo', { id: tid }); return; }
+    if (tg === 'day') { go('calendar', 'day:' + today()); return; }
+    if (target === 'calendar') go('calendar'); else if (target === 'capture') openSheet('capture'); else if (target === 'today') go('today'); else if (target === 'shop') go('shop'); };
   const shared = text => { if (text && text.trim()) openSheet('shoppaste', { text: text.trim(), shared: true }); };
   try { const r = await H.takeLaunchTarget(); if (r && r.target) handle(r.target); } catch {}
   try { const r = await H.takeSharedText(); if (r && r.text) shared(r.text); } catch {}

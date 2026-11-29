@@ -14,7 +14,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.View;
@@ -65,13 +67,7 @@ public class HestiaWidget extends AppWidgetProvider {
         if (ACTION_DONE.equals(intent.getAction())) {
             String cardId = intent.getStringExtra("cardId");
             if (cardId == null) return;
-            SharedPreferences p = ctx.getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
-            try {
-                JSONArray a = new JSONArray(p.getString("pending", "[]"));
-                a.put(cardId);
-                p.edit().putString("pending", a.toString()).apply();
-            } catch (Exception ignored) { }
-            updateAll(ctx);
+            markDone(ctx, cardId);
         } else if (ACTION_NAV.equals(intent.getAction())) {
             SharedPreferences p = ctx.getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
             int d = intent.getIntExtra("d", 0);
@@ -111,7 +107,7 @@ public class HestiaWidget extends AppWidgetProvider {
         int task = dark ? 0xFF45C65A : 0xFF2E844A;
         int busy = dark ? 0xFF25292E : 0xFFECEBEA;
 
-        List<Item> items = new ArrayList<>();
+        List<Item> items = new ArrayList<>(), todos = new ArrayList<>();
         Map<String, String> modes = new HashMap<>();
         Set<String> hidden = new HashSet<>();
         Map<String, List<Integer>> barsByDay = new HashMap<>(); // day markers: her work days (bar) and trips (tint)
@@ -140,6 +136,14 @@ public class HestiaWidget extends AppWidgetProvider {
                 it.colorDark = parseColor(o.optString("colorDark"), task);
                 it.onColor = parseColor(o.optString("onColor"), Color.WHITE);
                 items.add(it);
+            }
+            JSONArray td = d.optJSONArray("todos"); // quick to-dos, no date: listed first
+            if (td != null) for (int i = 0; i < td.length(); i++) {
+                JSONObject o = td.getJSONObject(i);
+                Item it = new Item();
+                it.id = o.optString("id"); it.title = o.optString("title"); it.date = ""; it.kind = "todo";
+                it.color = accent; it.colorDark = accent; it.onColor = Color.WHITE;
+                todos.add(it);
             }
             JSONObject sh = d.optJSONObject("shop"); // gift items are already left out by the app
             if (sh != null) { shopCount = sh.optInt("count"); shopStore = sh.optString("store", ""); shopStoreCount = sh.optInt("storeCount"); }
@@ -299,7 +303,7 @@ public class HestiaWidget extends AppWidgetProvider {
         rv.setOnClickPendingIntent(R.id.w_grid, openApp(ctx, "calendar", 1));
         rv.setOnClickPendingIntent(R.id.w_month, openApp(ctx, "calendar", 2));
         rv.setOnClickPendingIntent(R.id.w_add, openApp(ctx, "capture", 3));
-        rv.setOnClickPendingIntent(R.id.w_upcoming, openApp(ctx, "today", 4));
+        rv.setOnClickPendingIntent(R.id.w_upcoming, openApp(ctx, "day", 4));
 
         // one shopping line: "Shopping · 6 items (Home Depot 3)"
         if (shopCount > 0) {
@@ -328,28 +332,65 @@ public class HestiaWidget extends AppWidgetProvider {
             return ta.compareTo(tb);
         });
 
+        List<Item> rowsList = new ArrayList<>();
+        for (Item it : todos) if (!hidden.contains(it.id)) rowsList.add(it);
+        rowsList.addAll(up);
         rv.removeAllViews(R.id.w_list);
-        int shown = 0;
-        for (Item it : up) {
-            if (shown >= rows) break;
-            RemoteViews row = new RemoteViews(ctx.getPackageName(), R.layout.hestia_widget_row);
-            row.setTextViewText(R.id.r_title, it.title);
-            row.setTextColor(R.id.r_title, fg);
-            row.setTextViewText(R.id.r_meta, meta(it, today));
-            row.setTextColor(R.id.r_meta, it.overdue ? (dark ? 0xFFF5A623 : 0xFFA96404) : muted);
-            row.setTextColor(R.id.r_done, it.pinned ? (dark ? 0xFFFE8A8A : 0xFFBA0517) : (dark ? it.colorDark : it.color));
-            row.setOnClickPendingIntent(R.id.r_done, doneIntent(ctx, it.id));
-            row.setOnClickPendingIntent(R.id.r_text, openApp(ctx, "today", 5));
-            rv.addView(R.id.w_list, row);
-            shown++;
-        }
-        rv.setViewVisibility(R.id.w_empty, shown == 0 ? View.VISIBLE : View.GONE);
-        if (up.size() > shown) {
-            rv.setTextViewText(R.id.w_upcoming, "Upcoming · " + (up.size() - shown) + " more");
-        } else {
+        rv.setViewVisibility(R.id.w_empty, rowsList.isEmpty() ? View.VISIBLE : View.GONE);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Android 12+: one scrolling list. Taps go through a small invisible activity that marks done or opens the item.
+            RemoteViews.RemoteCollectionItems.Builder b = new RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1);
+            long n = 0;
+            for (Item it : rowsList) {
+                RemoteViews row = row(ctx, it, today, dark, fg, muted);
+                row.setOnClickFillInIntent(R.id.r_done, new Intent().putExtra("done", it.id));
+                row.setOnClickFillInIntent(R.id.r_text, new Intent().putExtra("open", target(it)));
+                b.addItem(n++, row);
+            }
+            rv.setRemoteAdapter(R.id.w_scroll, b.build());
+            Intent t = new Intent(ctx, WidgetTapActivity.class);
+            t.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+            rv.setPendingIntentTemplate(R.id.w_scroll, PendingIntent.getActivity(ctx, 50, t, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE));
+            rv.setViewLayoutHeight(R.id.w_scroll, rows * 40, TypedValue.COMPLEX_UNIT_DIP);
+            rv.setViewVisibility(R.id.w_scroll, rowsList.isEmpty() ? View.GONE : View.VISIBLE);
+            rv.setViewVisibility(R.id.w_list, View.GONE);
             rv.setTextViewText(R.id.w_upcoming, "Upcoming");
+        } else {
+            int shown = 0;
+            for (Item it : rowsList) {
+                if (shown >= rows) break;
+                RemoteViews row = row(ctx, it, today, dark, fg, muted);
+                row.setOnClickPendingIntent(R.id.r_done, doneIntent(ctx, it.id));
+                row.setOnClickPendingIntent(R.id.r_text, openApp(ctx, target(it), 100 + shown));
+                rv.addView(R.id.w_list, row);
+                shown++;
+            }
+            rv.setTextViewText(R.id.w_upcoming, rowsList.size() > shown ? "Upcoming · " + (rowsList.size() - shown) + " more" : "Upcoming");
         }
         m.updateAppWidget(widgetId, rv);
+    }
+
+    private static String target(Item it) { return ("todo".equals(it.kind) ? "todo:" : "card:") + it.id; }
+
+    private static RemoteViews row(Context ctx, Item it, String today, boolean dark, int fg, int muted) {
+        RemoteViews row = new RemoteViews(ctx.getPackageName(), R.layout.hestia_widget_row);
+        row.setTextViewText(R.id.r_title, it.title);
+        row.setTextColor(R.id.r_title, fg);
+        row.setTextViewText(R.id.r_meta, "todo".equals(it.kind) ? "To do" : meta(it, today));
+        row.setTextColor(R.id.r_meta, it.overdue ? (dark ? 0xFFF5A623 : 0xFFA96404) : muted);
+        row.setTextColor(R.id.r_done, it.pinned ? (dark ? 0xFFFE8A8A : 0xFFBA0517) : (dark ? it.colorDark : it.color));
+        return row;
+    }
+
+    // a Done tap from the scrolling list (WidgetTapActivity) or a static row
+    static void markDone(Context ctx, String id) {
+        SharedPreferences p = ctx.getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
+        try {
+            JSONArray a = new JSONArray(p.getString("pending", "[]"));
+            a.put(id);
+            p.edit().putString("pending", a.toString()).apply();
+        } catch (Exception ignored) { }
+        updateAll(ctx);
     }
 
     private static int parseColor(String hex, int fallback) {

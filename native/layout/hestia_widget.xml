@@ -112,6 +112,13 @@
         android:layout_height="wrap_content"
         android:orientation="vertical" />
 
+    <ListView
+        android:id="@+id/w_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="160dp"
+        android:divider="@null"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/w_empty"
         android:layout_width="match_parent"

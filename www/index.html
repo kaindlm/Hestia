@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.29.6';
+const APP_VERSION = '2026.11.29.7';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1160,8 +1160,44 @@ function renderBuckets() {
   }).join('')}</div>
   <div class="section-label">Projects</div>
   <div class="stack">${S.cards.filter(c => c.type === 'project' && !c.done).map(c => projectRow(c)).join('') || '<div class="empty">No active projects</div>'}</div>
-  <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn" data-a="sheet" data-v="templates">New project from template</button></div>
+  <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn" data-a="sheet" data-v="templates">New project from template</button><button class="btn" data-a="sheet" data-v="projpaste">Paste a list</button></div>
   </main>`;
+}
+/* ============ paste a list into a project (from another chat, a note, anywhere) ============ */
+function parseProjectList(text) {
+  const out = { name: '', due: null, steps: [] }; let section = '', parent = null, parentUsed = false;
+  String(text || '').replace(/\r/g, '').split('\n').forEach(raw => {
+    if (!raw.trim()) return;
+    const indent = raw.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+    let line = raw.trim().replace(/\*\*|__/g, '').replace(/^>\s*/, '');
+    let m;
+    if ((m = line.match(/^project:\s*(.+)/i))) { out.name = m[1].trim().slice(0, 80); return; }
+    if ((m = line.match(/^due:\s*(.+)/i))) { const d = parseMoneyDate(m[1]) || parseCapture('x ' + m[1]).due; if (d) out.due = d; return; }
+    const bullet = line.match(/^([-*•–]|\d+[.)]|\[[ xX]?\])\s+(.+)/);
+    if (!bullet && ((m = line.match(/^#{1,6}\s*(.+)/)) || (m = line.match(/^([^:]{1,60}):$/)))) { section = m[1].replace(/:$/, '').trim().slice(0, 60); parent = null; return; }
+    let body = bullet ? bullet[2] : line, done = false;
+    const box = body.match(/^\[([ xX]?)\]\s*(.+)/); if (box) { done = /x/i.test(box[1]); body = box[2]; } else if (bullet && /^\[[xX]\]$/.test(bullet[1])) done = true;
+    body = body.trim(); if (!body) return;
+    const buy = /^buy:?\s+/i.test(body); if (buy) body = body.replace(/^buy:?\s+/i, '');
+    const step = { text: (buy ? 'Buy ' : '') + body.slice(0, 160), section, done, buy: buy ? body.slice(0, 120) : null };
+    if (indent >= 2 && parent) { // a sub-step folds into its parent: "Parent: sub-step"
+      if (!parentUsed) { out.steps.splice(out.steps.indexOf(parent), 1); parentUsed = true; }
+      step.text = (parent.text + ': ' + step.text).slice(0, 200); out.steps.push(step); return;
+    }
+    out.steps.push(step); parent = step; parentUsed = false;
+  });
+  return out;
+}
+function addPastedSteps(c, parsed) {
+  const have = new Set(c.checklist.map(x => x.text.trim().toLowerCase())); let n = 0, nb = 0;
+  parsed.steps.forEach(st => {
+    if (have.has(st.text.trim().toLowerCase())) return; have.add(st.text.trim().toLowerCase());
+    const step = { id: uid(), text: st.text, done: st.done }; if (st.section) step.section = st.section;
+    c.checklist.push(step); n++;
+    if (st.buy && !st.done) { const sn = shopName(st.buy), f = findStore(' ' + st.buy + ' '); S.shop.push(newShop({ name: f.store ? shopName(f.rest).name : sn.name, qty: sn.qty, store: f.store || normStore(c.store || ''), cardId: c.id, stepId: step.id })); nb++; }
+  });
+  if (parsed.due) c.remindDate = parsed.due;
+  return { n, nb };
 }
 function projectRow(c) {
   const n = c.checklist.length, d = c.checklist.filter(x => x.done).length, mins = (c.sessions || []).reduce((a, s) => a + s.min, 0);
@@ -1669,8 +1705,8 @@ const SHEETS = {
       <div class="grid2"><label class="f">Store<input class="i" id="e_store" value="${esc(c.store)}" placeholder="Home Depot"></label><label class="f">Tags<input class="i" id="e_tags" value="${esc((c.tags || []).join(', '))}" placeholder="watering"></label></div>
       <label class="f">Notes<textarea class="i" id="e_notes">${esc(c.notes)}</textarea></label>
       <div><div class="section-label" style="margin-top:4px">${c.type === 'project' ? 'Steps' : 'Checklist'}</div>
-        ${steps.map((s, i) => `<label class="check ${s.done ? 'done' : ''}"><input type="checkbox" data-a="togglestep" data-id="${c.id}" data-step="${s.id}" ${s.done ? 'checked' : ''}><span>${esc(s.text)}</span>${!s.done ? (() => { const li = linkedShop({ cardId: c.id, stepId: s.id }); return `<button class="btn small ${li ? '' : 'ghost'}" data-a="stepbuy" data-id="${c.id}" data-step="${s.id}" aria-label="${li ? 'Remove from shopping list' : 'Add to shopping list'}">${li ? 'On list' : 'Buy'}</button>`; })() : ''}${c.type === 'project' ? `<button class="btn small ghost" data-a="stepup" data-id="${c.id}" data-v="${i}" aria-label="Move up">↑</button>` : ''}</label>`).join('')}
-        <div class="row" style="margin-top:8px"><input class="i" id="newStep" placeholder="Add ${c.type === 'project' ? 'a step' : 'an item'}"><button class="btn" data-a="addstep" data-id="${c.id}">Add</button></div></div>
+        ${steps.map((s, i) => `${s.section && (i === 0 || steps[i - 1].section !== s.section) ? `<div class="small" style="font-weight:700;margin:10px 0 2px">${esc(s.section)}</div>` : ''}<label class="check ${s.done ? 'done' : ''}"><input type="checkbox" data-a="togglestep" data-id="${c.id}" data-step="${s.id}" ${s.done ? 'checked' : ''}><span>${esc(s.text)}</span>${!s.done ? (() => { const li = linkedShop({ cardId: c.id, stepId: s.id }); return `<button class="btn small ${li ? '' : 'ghost'}" data-a="stepbuy" data-id="${c.id}" data-step="${s.id}" aria-label="${li ? 'Remove from shopping list' : 'Add to shopping list'}">${li ? 'On list' : 'Buy'}</button>`; })() : ''}${c.type === 'project' ? `<button class="btn small ghost" data-a="stepup" data-id="${c.id}" data-v="${i}" aria-label="Move up">↑</button>` : ''}</label>`).join('')}
+        <div class="row" style="margin-top:8px"><input class="i" id="newStep" placeholder="Add ${c.type === 'project' ? 'a step' : 'an item'}"><button class="btn" data-a="addstep" data-id="${c.id}">Add</button></div>${c.type === 'project' ? `<button class="btn ghost" style="margin-top:6px" data-a="pastesteps" data-id="${c.id}">Paste a list</button>` : ''}</div>
       ${c.type === 'project' ? `<div class="section-label">Work session</div><div class="row">${[30, 45, 60].map(m => `<button class="btn" data-a="focus" data-id="${c.id}" data-v="${m}">${m} min</button>`).join('')}</div>
         <p class="small muted" style="margin:0">${(c.sessions || []).length} sessions, ${Math.round((c.sessions || []).reduce((a, s) => a + s.min, 0) / 6) / 10} hours logged · last progress ${fmtDateL(c.lastProgress || c.created)}</p>
         <button class="btn" data-a="savetpl" data-id="${c.id}">Save as template</button>` : ''}
@@ -1692,7 +1728,7 @@ const SHEETS = {
   templates() {
     const all = TEMPLATES.concat(S.templates);
     return `<h2>New project from template</h2><div class="stack" style="margin-top:8px">${all.map(t => `<button class="tile" data-a="usetpl" data-id="${t.id}"><b>${esc(t.name)}</b><span>${t.steps.length} steps · ${esc(bucketName(t.bucket))}</span></button>`).join('')}
-    <button class="btn" data-a="blankproject">Blank project</button></div>`;
+    <button class="btn" data-a="blankproject">Blank project</button><button class="btn" data-a="sheet" data-v="projpaste">Paste a list</button></div>`;
   },
   starter() {
     const have = new Set(S.cards.map(c => c.title.toLowerCase()));
@@ -1751,6 +1787,21 @@ const SHEETS = {
       <input class="i" id="td_title" value="${esc(x.title)}">
       <div class="grid2"><label class="f">Remind me on<input class="i" type="date" id="td_date" value="${x.remindDate || ''}"></label><label class="f">At<input class="i" type="time" id="td_time" value="${x.remindAt || ''}"></label></div>
       <div class="row" style="margin-top:6px"><button class="btn primary" data-a="savetodo" data-id="${x.id}" style="flex:1">Save</button><button class="btn danger" data-a="deltodo" data-id="${x.id}">Delete</button></div></div>`;
+  },
+  projpaste(d) {
+    const c = d.id && S.cards.find(x => x.id === d.id), pv = d.text ? parseProjectList(d.text) : null;
+    let prev = '';
+    if (pv) {
+      const have = new Set(c ? c.checklist.map(x => x.text.trim().toLowerCase()) : []), fresh = pv.steps.filter(x => !have.has(x.text.trim().toLowerCase()));
+      let sec = null;
+      prev = `<div class="card" style="flex-direction:column;align-items:stretch;gap:4px"><b>${fresh.length} new ${fresh.length === 1 ? 'step' : 'steps'}${fresh.filter(x => x.buy && !x.done).length ? ' · ' + fresh.filter(x => x.buy && !x.done).length + ' to the shopping list' : ''}${pv.due ? ' · due ' + fmtDate(pv.due) : ''}</b>
+        ${fresh.slice(0, 40).map(x => { const h = x.section !== sec ? `<div class="small" style="font-weight:700;margin-top:6px">${esc(x.section || '')}</div>` : ''; sec = x.section; return h + `<div class="small ${x.done ? 'muted' : ''}">${x.done ? '✓ ' : ''}${esc(x.text)}</div>`; }).join('')}${fresh.length > 40 ? `<div class="small muted">+${fresh.length - 40} more</div>` : ''}</div>`;
+    }
+    return `<h2>${c ? 'Paste into ' + esc(c.title) : 'Paste a list'}</h2><div class="stack" style="margin-top:8px">
+      ${c ? '' : `<input class="i" id="pp_name" placeholder="Project name" value="${esc(d.name || (pv && pv.name) || '')}"><select class="i" id="pp_bucket">${bucketOpts(d.bucket || 'home')}</select>`}
+      <textarea class="i" id="pp_text" style="min-height:140px" placeholder="Paste the list here">${esc(d.text || '')}</textarea>
+      ${prev}
+      <div class="row"><button class="btn" data-a="pppreview" style="flex:1">Preview</button><button class="btn primary" data-a="ppsave" data-id="${c ? c.id : ''}" style="flex:1" ${pv && pv.steps.length ? '' : 'disabled'}>Save</button></div></div>`;
   },
   newstore() {
     return `<h2>New store</h2><div class="stack"><input class="i" id="ns_name" list="storelist" placeholder="Store" autofocus autocomplete="off">${storeDatalist()}<button class="btn primary" data-a="savestore">Use this store</button></div>`;
@@ -1920,6 +1971,14 @@ async function act(a, el, ev) {
     case 'mmapsave': { const g = k => +val('mm_' + k), mp = { date: g('date'), desc: g('desc'), amount: g('amount'), debit: g('debit'), credit: g('credit'), type: -1, flip: false };
       if (mp.amount < 0 && (mp.debit < 0 || mp.credit < 0)) { toast('Pick Amount, or both Money out and Money in'); return; } if (mp.amount >= 0) { mp.debit = -1; mp.credit = -1; } moneyDraft.map = mp; renderSheet(); break; }
     case 'mimportgo': { const pv = moneyPreview(); if (!pv || !pv.n) return; const n = importTx(pv.list); moneyState().maps[csvSig(moneyDraft.head)] = moneyDraft.map; moneyMon = pv.to.slice(0, 7); moneyDraft = null; save(); closeSheet(); go('money'); scheduleNotifications(); toast(n + ' imported'); break; }
+    case 'pastesteps': openSheet('projpaste', { id }); break;
+    case 'pppreview': { const t = val('pp_text'); if (!t.trim()) return; const keep = { id: sheetData.id, text: t.slice(0, 50000) }; if (document.getElementById('pp_name')) { keep.name = val('pp_name').trim(); keep.bucket = val('pp_bucket'); } if (!keep.name) delete keep.name; sheetData = keep; renderSheet(); break; }
+    case 'ppsave': {
+      const t = val('pp_text') || sheetData.text || ''; const pv = parseProjectList(t); if (!pv.steps.length) return;
+      let c = id && S.cards.find(x => x.id === id);
+      if (!c) { c = newCard({ title: (document.getElementById('pp_name') && val('pp_name').trim()) || pv.name || 'New project', bucket: (document.getElementById('pp_bucket') && val('pp_bucket')) || 'home', type: 'project' }); S.cards.push(c); }
+      const r = addPastedSteps(c, pv); save(); openSheet('card', { id: c.id }); toast(r.n + (r.n === 1 ? ' step' : ' steps') + ' added' + (r.nb ? ' · ' + r.nb + ' to shopping' : '')); break;
+    }
     case 'eday': { el.classList.toggle('on'); const ev = document.getElementById('e_every'); if (ev) ev.disabled = !!document.querySelector('[data-a="eday"].on'); break; }
     case 'todoitem': openSheet('todo', { id }); break;
     case 'todoadd': { const inp = document.getElementById('todoAdd'); if (inp && addTodo(inp.value)) { render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }

@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.29.7';
+const APP_VERSION = '2026.11.30.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -332,7 +332,7 @@ function defaultState() {
   const t = today();
   const s = {
     v: 1, created: t, lastOpen: t, seedCleared: true,
-    settings: { checkins: ['07:00', '17:30', '20:00'], pausedUntil: null, pausedFrom: null, weatherOn: false, zip: '', lat: null, lon: null, place: '', lastWeather: null, lockMinutes: 5 },
+    settings: { checkins: ['07:00', '17:30', '20:00'], reviewAt: '04:30', pausedUntil: null, pausedFrom: null, weatherOn: false, zip: '', lat: null, lon: null, place: '', lastWeather: null, lockMinutes: 5 },
     buckets: BUCKETS.map((b, i) => ({ ...b, order: i, color: BUCKET_COLORS[b.id] || 'gray' })),
     cards: [], people: [], funds: [], templates: [], completions: [], shop: [], todos: [], markers: [], spaces: [{ id: 'outside', name: 'Outside', parent: null, entries: [] }]
   };
@@ -591,6 +591,7 @@ function parseCapture(raw, now = new Date()) {
   // bucket by people names then keywords
   const low = lower();
   for (const p of S.people) { if (p.name && new RegExp('\\b' + p.name.toLowerCase() + '\\b').test(low)) { out.bucket = p.bucket; break; } }
+  if (!out.bucket) for (const b of ['wife', 'daughter']) { const n = bucketName(b).toLowerCase(); if (n && n !== b && new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(low)) { out.bucket = b; break; } }
   if (!out.bucket) for (const [b, words] of Object.entries(KEYWORDS)) { if (words.some(w => low.includes(w))) { out.bucket = b; break; } }
 
   // event-like: date but no time and an event word
@@ -635,6 +636,7 @@ async function setupNotifications() {
     LN.addListener('localNotificationActionPerformed', ev => {
       if (ev.notification && ev.notification.extra && ev.notification.extra.shopId) { if (S) go('shop'); return; }
       if (ev.notification && ev.notification.extra && ev.notification.extra.todoId) { if (S) go('today'); return; }
+      if (ev.notification && ev.notification.extra && ev.notification.extra.review) { if (S) go('today', 'review'); return; }
       const id = ev.notification && ev.notification.extra && ev.notification.extra.cardId;
       const c = id && S && S.cards.find(x => x.id === id);
       if (!c) return;
@@ -647,6 +649,7 @@ let schedTimer;
 function scheduleNotifications() { if (!notifReady) return; clearTimeout(schedTimer); schedTimer = setTimeout(doSchedule, 800); }
 /* ============ morning overview and calendar birthdays, all worked out on the phone ============ */
 const isBdayCal = c => /birthday/i.test((c && c.name) || '');
+const isHolidayCal = c => /holiday/i.test((c && c.name) || '');
 const evDay = (e, last) => { const ms = last ? Math.max(e.begin, e.end - 1) : e.begin; return e.allDay ? new Date(ms).toISOString().slice(0, 10) : ymd(new Date(ms)); };
 const bdayName = e => /birthday/i.test(e.title || '') ? e.title : (e.title || 'Someone') + "'s birthday";
 async function scheduleEvents(from, to) {
@@ -654,20 +657,21 @@ async function scheduleEvents(from, to) {
   try {
     if (!calGranted) { const r = await H.calendarStatus(); calGranted = !!r.granted; } if (!calGranted) return [];
     if (!calList) calList = (await H.listCalendars()).calendars || [];
-    const ids = calList.filter(c => calMode(c) !== 'hide' || isBdayCal(c)).map(c => c.id); if (!ids.length) return [];
+    const ids = calList.filter(c => calMode(c) !== 'hide' || isBdayCal(c) || isHolidayCal(c)).map(c => c.id); if (!ids.length) return [];
     const r = await H.listEvents({ from: parseYmd(from).getTime(), to: parseYmd(addDays(to, 1)).getTime(), calendarIds: ids });
     return (r.events || []).map(e => { const cal = calList.find(c => c.id === e.calendarId) || {}, mode = calMode(cal);
-      return { ...e, title: mode === 'busy' ? '' : e.title, busy: mode === 'busy', marker: mode === 'marker', hidden: mode === 'hide', bday: !!e.allDay && (isBdayCal(cal) || /birthday/i.test(e.title || '')) }; });
+      return { ...e, title: mode === 'busy' ? '' : e.title, busy: mode === 'busy', marker: mode === 'marker', hidden: mode === 'hide' && !isHolidayCal(cal), holiday: isHolidayCal(cal), bday: !!e.allDay && (isBdayCal(cal) || /birthday/i.test(e.title || '')) }; });
   } catch (e) { return []; }
 }
 function overview(d, evOn, dueOverride) {
   const evTime = e => e.allDay ? '' : fmtTime(hm(e.begin)) + ' ';
   const due = dueOverride || S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (d === today() ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
-  const todo = due.map(c => (c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) + ' ' : '') + c.title);
-  const dayEvs = evOn(d).filter(e => !e.hidden && !e.marker && !e.bday);
+  const todo = due.map(c => (c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) + ' ' : '') + c.title).concat((S.todos || []).map(x => x.title));
+  const dayEvs = evOn(d).filter(e => !e.hidden && !e.marker && !e.bday && !e.holiday);
+  const hols = evOn(d).filter(e => e.holiday && !e.bday).map(e => e.title || 'Holiday');
   const evLines = dayEvs.map(e => e.busy ? 'Busy ' + (e.allDay ? 'all day' : fmtTime(hm(e.begin)) + '–' + fmtTime(hm(e.end))) : evTime(e) + (e.title || '(No title)'));
   const marks = S.markers.filter(m => !m.draft && markerOn(m, d)).map(m => m.name);
-  const bdays = evOn(d).filter(e => e.bday).map(bdayName);
+  const bdays = evOn(d).filter(e => e.bday).map(bdayName).concat(hols);
   const ahead = [];
   for (let i = 1; i <= 7; i++) {
     const x = addDays(d, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short' });
@@ -691,7 +695,7 @@ async function doSchedule() {
     const list = [], now = new Date(), t = today(); let nid = 1000;
     const slots = S.settings.checkins;
     const evs = await scheduleEvents(t, addDays(t, 22)), evOn = d => evs.filter(e => evDay(e, false) <= d && d <= evDay(e, true));
-    const morning = d => { const at = parseYmd(d); const [h, m] = slots[0].split(':').map(Number); at.setHours(h, m, 0, 0); return at; };
+    const morning = d => { const at = parseYmd(d); const [h, m] = (S.settings.reviewAt || slots[0]).split(':').map(Number); at.setHours(h, m, 0, 0); return at; };
     // phone calendar birthdays: the day before and the day of, at the morning check-in
     const seen = new Set();
     evs.filter(e => e.bday).forEach(e => {
@@ -702,7 +706,7 @@ async function doSchedule() {
       const d = addDays(t, day);
       // the morning overview replaces the plain morning check-in
       const ov = overview(d, evOn, (S.settings.pausedUntil && d <= S.settings.pausedUntil) ? [] : null), mat = morning(d);
-      if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true } });
+      if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true }, extra: { review: d } });
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
       const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
       const byTime = {};
@@ -716,7 +720,7 @@ async function doSchedule() {
         if (at <= now) return;
         due.filter(c => c.nudge === 'persistent').forEach(c => list.push({ id: nid++, channelId: 'pinned', title: c.title, body: (c.bucket ? bucketName(c.bucket) + ' · ' : '') + 'tap Done or Not today', schedule: { at, allowWhileIdle: true }, ongoing: true, autoCancel: false, actionTypeId: 'answer', extra: { cardId: c.id } }));
         const rest = due.filter(c => c.nudge !== 'persistent');
-        if (tm === slots[0]) return; // covered by Your day
+        if (tm === (S.settings.reviewAt || slots[0])) return; // covered by Your day
         if (rest.length === 1) list.push({ id: nid++, channelId: 'nudges', title: rest[0].title, body: bucketName(rest[0].bucket), schedule: { at, allowWhileIdle: true }, actionTypeId: 'answer', extra: { cardId: rest[0].id } });
         else if (rest.length > 1) list.push({ id: nid++, channelId: 'nudges', title: rest.length + ' things due', body: rest.slice(0, 3).map(c => c.title).join(', ') + (rest.length > 3 ? '…' : ''), schedule: { at, allowWhileIdle: true } });
       });
@@ -803,7 +807,7 @@ function hestiaItems(from, to) {
 /* ============ day markers: her work days (bar under the day number) and trips (tinted days) ============ */
 function newMarker(type) {
   return type === 'trip' ? { id: uid(), type: 'trip', name: 'Vacation', color: 'teal', start: today(), end: addDays(today(), 6), pausePrompted: false }
-    : { id: uid(), type: 'repeat', name: 'Wife works', color: 'pink', days: [], every: 0, on: 4, off: 3, start: addDays(weekStart(today()), -56), end: null, from: '', to: '', add: [], skip: [] };
+    : { id: uid(), type: 'repeat', name: bucketName('wife') + ' works', color: 'pink', days: [], every: 0, on: 4, off: 3, start: addDays(weekStart(today()), -56), end: null, from: '', to: '', add: [], skip: [] };
 }
 function weekStart(d) { const x = parseYmd(d); x.setDate(x.getDate() - x.getDay()); return ymd(x); }
 function markerOn(m, d) {
@@ -844,7 +848,7 @@ function markerSummary(m) {
 }
 function markersSettingsHtml() {
   return `${S.markers.map(m => `<div class="check"><span class="${m.type === 'trip' ? 'tint' : 'bar'}" style="width:16px;height:${m.type === 'trip' ? 12 : 4}px;border-radius:3px;flex:0 0 16px;background:${paletteOf(m.color).fill}"></span><span><b>${esc(m.name)}</b><br><span class="muted small">${esc(markerSummary(m))}</span></span><button class="btn small" data-a="editmarker" data-id="${m.id}">Edit</button></div>`).join('') || ''}
-  <div class="row" style="margin-top:10px;flex-wrap:wrap">${S.markers.some(m => m.type === 'repeat') ? '' : '<button class="btn" data-a="newmarker" data-v="repeat">Set up Wife works</button>'}<button class="btn" data-a="newmarker" data-v="trip">Add a trip</button></div>`;
+  <div class="row" style="margin-top:10px;flex-wrap:wrap">${S.markers.some(m => m.type === 'repeat') ? '' : `<button class="btn" data-a="newmarker" data-v="repeat">Set up ${esc(bucketName('wife'))} works</button>`}<button class="btn" data-a="newmarker" data-v="trip">Add a trip</button></div>`;
 }
 
 async function loadEvents() {
@@ -940,7 +944,7 @@ function renderDay(day) {
   const blocks = timed.map(b => `<div class="blk ${b.busy ? 'busy' : ''} ${b.task ? 'task' : ''} ${b.shop ? 'shop' : ''} ${(b.end - b.start) < 45 ? 'short' : ''}" ${b.act || ''} style="top:${b.start / 60 * HOUR_PX}px;height:${Math.max(22, (b.end - b.start) / 60 * HOUR_PX - 2)}px;left:calc(54px + (100% - 58px) * ${b.col / b.cols});width:calc((100% - 58px) / ${b.cols} - 3px);${b.color && !b.shop ? `--ev:${b.color};` : ''}${b.on ? `--on:${b.on};` : ''}"><b>${esc(b.title)}</b><span>${b.sub || ''}</span></div>`).join('');
   return `<header class="top wrap"><div class="row between"><button class="btn small ghost" data-a="back" aria-label="Back to month">‹ ${d.toLocaleDateString(undefined, { month: 'long' })}</button><div class="row" style="gap:4px"><button class="btn small ghost" data-a="dayshift" data-v="-1" aria-label="Previous day">‹</button>${day !== t ? '<button class="btn small" data-a="daygo" data-v="' + t + '">Today</button>' : ''}<button class="btn small ghost" data-a="dayshift" data-v="1" aria-label="Next day">›</button></div></div>
     <div class="row between" style="margin-top:4px"><h1>${d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</h1><button class="btn small primary" data-a="dayadd" data-v="${day}" data-t="">Add</button></div>
-    <div class="switches">${(repeats.length ? repeats : [{ id: '', name: 'Wife works', color: 'pink', ghost: true }]).map(m => { const on = !m.ghost && markerOn(m, day); return `<div class="switch-row"><button class="sw-toggle ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-a="mkswitch" data-id="${m.id}" data-v="${day}" style="--b:${paletteOf(m.color).fill}"><i></i></button><span class="sw-text" data-a="mkswitch" data-id="${m.id}" data-v="${day}"><b>${esc(m.name)}</b> <span class="muted">${on ? 'Yes' : 'No'}</span></span></div>`; }).join('')}
+    <div class="switches">${(repeats.length ? repeats : [{ id: '', name: bucketName('wife') + ' works', color: 'pink', ghost: true }]).map(m => { const on = !m.ghost && markerOn(m, day); return `<div class="switch-row"><button class="sw-toggle ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-a="mkswitch" data-id="${m.id}" data-v="${day}" style="--b:${paletteOf(m.color).fill}"><i></i></button><span class="sw-text" data-a="mkswitch" data-id="${m.id}" data-v="${day}"><b>${esc(m.name)}</b> <span class="muted">${on ? 'Yes' : 'No'}</span></span></div>`; }).join('')}
       <div class="switch-row">${trip ? `<button class="sw-toggle on" role="switch" aria-checked="true" data-a="editmarker" data-id="${trip.id}" style="--b:${paletteOf(trip.color).fill}"><i></i></button><span class="sw-text" data-a="editmarker" data-id="${trip.id}"><b>${esc(trip.name)}</b> <span class="muted">until ${fmtDate(trip.end)}</span></span>` : `<button class="btn small ghost" data-a="daytrip" data-v="${day}" style="padding-left:0">+ Trip starting this day</button>`}</div></div></header>
   <main class="wrap">
     ${mks.length || allDay.length ? `<div class="allday">${mks.map(m => `<div class="ad mk"><span class="${m.kind}" style="background:${m.color}"></span>${esc(m.name)}${m.type === 'trip' ? ' · until ' + fmtDate(m.end) : markerHours(m) ? ' · ' + markerHours(m) : ''}</div>`).join('')}${allDay.map(a => `<div class="ad ${a.busy ? 'busy' : ''}" ${a.act || ''} style="${a.color ? '--ev:' + a.color : ''}"><span class="sw2"></span><span><b>${esc(a.title)}</b>${a.sub ? ' <span class="muted small">' + a.sub + '</span>' : ''}</span></div>`).join('')}</div>` : ''}
@@ -1126,14 +1130,49 @@ function cardRow(c, kind, over) {
     <div class="actions" style="flex-direction:column">${right}</div></div>`;
 }
 
+/* ============ daily review: one page for the day ============ */
+let reviewEvs = null, reviewEvsDay = null;
+async function loadReviewEvents() {
+  const t = today(); if (reviewEvsDay === t && reviewEvs) return;
+  reviewEvsDay = t; reviewEvs = await scheduleEvents(t, addDays(t, 7)); if (tab === 'today' && view === 'review') render();
+}
+function renderReview() {
+  const t = today(), evs = reviewEvs || [], evOn = d => evs.filter(e => evDay(e, false) <= d && d <= evDay(e, true));
+  if (reviewEvsDay !== t) loadReviewEvents();
+  const todayEvs = evOn(t), special = todayEvs.filter(e => e.bday || e.holiday).map(e => e.bday ? bdayName(e) : (e.title || 'Holiday'));
+  const cal = todayEvs.filter(e => !e.hidden && !e.marker && !e.bday && !e.holiday).sort((a, b) => (b.allDay - a.allDay) || (a.begin - b.begin));
+  const marks = S.markers.filter(m => !m.draft && markerOn(m, t)).map(m => m.name);
+  const items = todayList();
+  const yest = addDays(t, -1), doneT = doneOn(t), doneY = doneOn(yest);
+  const ahead = [];
+  for (let i = 1; i <= 7; i++) {
+    const x = addDays(t, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push([dn, e.bday ? bdayName(e) : (e.allDay ? '' : fmtTime(hm(e.begin)) + ' ') + (e.title || '(No title)')]));
+    hestiaItems(x, x).forEach(it => ahead.push([dn, (it.time ? fmtTime(it.time) + ' ' : '') + it.title]));
+  }
+  const ov = overview(t, evOn) || { large: '' }, extra = ov.large.split('\n').filter(l => /^(Import last month|Save a backup|Back up Hestia|Weight:|Weigh yourself)/.test(l));
+  const sec = (label, rows) => rows.length ? `<div class="section-label">${label}</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${rows.join('')}</div>` : '';
+  const row = (a, b, act) => `<div class="check" ${act || ''} style="${act ? 'cursor:pointer' : ''}">${a ? `<span style="flex:0 0 76px" class="muted small">${a}</span>` : ''}<span>${b}</span></div>`;
+  return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Daily review</h1><div class="sub">${parseYmd(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></header><main class="wrap">
+    ${special.length || marks.length || extra.length ? `<div class="card" style="flex-direction:column;align-items:stretch;gap:4px;margin-top:12px">${special.concat(marks).map(x => `<b>${esc(x)}</b>`).join('')}${extra.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
+    ${sec('Calendar', cal.map(e => row(e.allDay ? 'All day' : fmtTime(hm(e.begin)), e.busy ? 'Busy until ' + fmtTime(hm(e.end)) : esc(e.title || '(No title)'))))}
+    ${sec('Due today', items.map(x => row(x.over > 0 ? x.over + 'd late' : x.c.slot === 'time' && x.c.remindAt ? fmtTime(x.c.remindAt) : x.c.time ? fmtTime(x.c.time) : '', esc(x.c.title), `data-a="open" data-id="${x.c.id}"`)))}
+    ${sec('To do', (S.todos || []).map(x => row('', esc(x.title), `data-a="todoitem" data-id="${x.id}"`)))}
+    ${sec('Done today', doneT.map(x => row('', esc(x.title))))}
+    ${sec('Done yesterday', doneY.map(x => row('', esc(x.title))))}
+    ${sec('Coming up', ahead.map(([a, b]) => row(esc(a), esc(b))))}
+    ${!cal.length && !items.length && !(S.todos || []).length && !ahead.length && !special.length ? '<div class="empty">Nothing on the books</div>' : ''}
+  </main>`;
+}
 function renderToday() {
+  if (view === 'review') return renderReview();
   const t = today(), d = new Date();
   const items = todayList();
   const shown = showAll ? items : items.slice(0, 7);
   const strip = S.buckets.map(b => { const la = lastAttention(b.id); const n = la ? diffDays(t, la) : null;
     return `<button class="bk ${n !== null && n > 14 ? 'stale' : ''}" style="${bStyle(b.id)}" data-a="bucket" data-v="${b.id}" aria-label="Open ${esc(b.name)}"><b>${esc(b.name)}</b><span>${n === null ? 'No activity yet' : n === 0 ? 'Today' : n + 'd ago'}</span></button>`; }).join('');
   return `<header class="top wrap"><div class="row between"><div><h1>Today</h1><div class="sub">${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></div>
-    <button class="btn small" data-a="sheet" data-v="dump">Brain dump</button></div></header>
+    <div class="row" style="gap:6px"><button class="btn small" data-a="review">Review</button><button class="btn small" data-a="sheet" data-v="dump">Brain dump</button></div></div></header>
   <main class="wrap">
     ${paused() ? `<div class="banner"><span>Recurring cards paused until ${fmtDate(S.settings.pausedUntil)}</span><button class="btn small" data-a="unpause">Resume</button></div>` : ''}
     ${S.settings.lastWeather && S.settings.lastWeather.rain >= .25 && S.settings.lastWeather.date === t ? `<div class="banner"><span>${S.settings.lastWeather.rain} in of rain. Watering cards moved to tomorrow.</span></div>` : ''}
@@ -1554,6 +1593,8 @@ function renderMore() {
     <div class="chips">${[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button class="chip ${tp === k ? 'on' : ''}" data-a="theme" data-v="${k}">${l}</button>`).join('')}</div>
     ${S.buckets.map(b => `<div><div class="small" style="font-weight:600;margin-bottom:6px">${esc(b.name)}</div><div class="swatches">${Object.entries(PALETTE).map(([k, pl]) => `<button class="sw-btn ${b.color === k ? 'on' : ''}" style="--b:${isDark() ? pl[2] : pl[1]}" data-a="bcolor" data-id="${b.id}" data-v="${k}" aria-label="${pl[0]}" title="${pl[0]}"></button>`).join('')}</div></div>`).join('')}
 </div>
+  <div class="section-label">Daily review</div>
+  <div class="card"><label class="f" style="flex:1">Time<input class="i" type="time" id="rv_at" value="${st.reviewAt || '04:30'}" data-a="reviewat"></label></div>
   <div class="section-label">Daily check-ins</div>
   <div class="card" style="flex-direction:column;align-items:stretch"><div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">${st.checkins.map((c, i) => `<label class="f">${['Morning', 'After work', 'Evening'][i]}<input class="i" style="padding:8px 6px;font-size:14px" type="time" id="ck${i}" value="${c}" data-a="checkin" data-v="${i}"></label>`).join('')}</div></div>
   <div class="section-label">Day markers</div>
@@ -1645,7 +1686,7 @@ const SHEETS = {
     const m = S.markers.find(x => x.id === d.id); if (!m) return '';
     const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     return `<h2>${m.type === 'trip' ? 'Trip' : esc(m.name)}</h2><div class="stack" style="margin-top:8px">
-      <label class="f">Name<input class="i" id="mk_name" value="${esc(m.name)}" placeholder="${m.type === 'trip' ? 'Vacation' : 'Wife works'}"></label>
+      <label class="f">Name<input class="i" id="mk_name" value="${esc(m.name)}" placeholder="${m.type === 'trip' ? 'Vacation' : esc(bucketName('wife')) + ' works'}"></label>
       <label class="f">Color<select class="i" id="mk_color">${Object.entries(PALETTE).map(([k, pl]) => `<option value="${k}" ${m.color === k ? 'selected' : ''}>${pl[0]}</option>`).join('')}</select></label>
       ${m.type === 'trip' ? `<div class="grid2"><label class="f">From<input class="i" type="date" id="mk_start" value="${m.start}"></label><label class="f">To<input class="i" type="date" id="mk_end" value="${m.end}"></label></div>` :
       `<label class="f">Repeating pattern<select class="i" id="mk_every" data-mkpattern="1">
@@ -1675,9 +1716,9 @@ const SHEETS = {
     <div class="row" style="margin-top:10px"><button class="btn primary" data-a="pasteshop" style="flex:1">Add to shopping list</button>${d.shared ? '<button class="btn" data-a="sharecards">Make cards instead</button>' : ''}</div>`;
   },
   capture(d) {
-    return `<h2>Quick add${d.date && d.date !== today() ? ' · ' + parseYmd(d.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''}</h2>
-    <div class="stack"><textarea class="i" id="capText" autofocus  style="min-height:70px">${esc(d.text || '')}</textarea>
-    <div class="row"><button class="btn primary" data-a="parse" style="flex:1">Next</button>${native && plug('SpeechRecognition') ? '<button class="btn" data-a="voice">Speak</button>' : ''}<button class="btn ghost" data-a="sheet" data-v="dump">Brain dump</button></div></div>`;
+    if (!d.drafts) d.drafts = [{ title: d.text || '', type: 'task', due: d.date || null, time: null, bucket: null, store: '', questions: [], fresh: true }];
+    return `<h2>Add</h2><div class="stack">${draftForm(d.drafts[0], 0)}
+    <div class="row"><button class="btn primary" data-a="savedrafts" style="flex:1">Save</button>${native && plug('SpeechRecognition') ? '<button class="btn" data-a="voice">Speak</button>' : ''}<button class="btn ghost" data-a="sheet" data-v="dump">Brain dump</button></div></div>${storeDatalist()}`;
   },
   dump(d) {
     return `<h2>Brain dump</h2>
@@ -1813,8 +1854,11 @@ const SHEETS = {
     <button class="btn danger" data-a="dorestore">Restore and replace</button></div>`;
   }
 };
-const DRAFT_TYPES = [['task', 'Task'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday'], ['shop', 'Shopping']];
+const DRAFT_TYPES = [['task', 'Task'], ['todo', 'To do'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday'], ['shop', 'Shopping']];
 function draftForm(x, i) {
+  if (x.type === 'todo') return `<div class="stack" data-draft="${i}">
+    <label class="f">Title<input class="i" id="d${i}_title" value="${esc(x.title)}" ${i === 0 ? 'autofocus' : ''}></label>
+    <label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
   if (x.type === 'shop') return `<div class="stack" data-draft="${i}">
     <label class="f">Item<input class="i" id="d${i}_title" value="${esc(x.title)}"></label>
     <div class="grid2"><label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="f">Quantity<input class="i num" id="d${i}_qty" value="${esc(x.qty || '')}" placeholder="Optional"></label></div>
@@ -1824,10 +1868,11 @@ function draftForm(x, i) {
   </div>`;
   return `<div class="stack" data-draft="${i}">
     ${x.questions.map((q, qi) => `<div class="q"><p>${esc(q.q)}</p><div class="chips">${q.opts.map((o, oi) => `<button class="chip ${q.pick === oi ? 'on' : ''}" data-a="answer" data-v="${i}:${qi}:${oi}">${esc(o.label)}</button>`).join('')}</div></div>`).join('')}
-    <label class="f">Title<input class="i" id="d${i}_title" value="${esc(x.title)}"></label>
+    <label class="f">Title<input class="i" id="d${i}_title" value="${esc(x.title)}" ${i === 0 && x.fresh ? 'autofocus' : ''}></label>
     <div class="grid2"><label class="f">Bucket<select class="i" id="d${i}_bucket">${bucketOpts(x.bucket)}</select></label>
     <label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <div class="grid2"><label class="f">${x.type === 'recurring' ? 'First due' : 'Date'}<input class="i" type="date" id="d${i}_due" value="${x.due || ''}"></label>${x.type === 'recurring' ? `<label class="f">Every (days)<input class="i num" type="number" min="1" id="d${i}_every" value="${x.every || 7}"></label>` : `<label class="f">Time<input class="i" type="time" id="d${i}_time" value="${x.time || ''}"></label>`}</div>
+    ${x.type === 'recurring' ? `<div class="chips">${DOW.map((n, wd) => `<button class="chip ${(x.days || []).includes(wd) ? 'on' : ''}" data-a="dday" data-v="${i}:${wd}" aria-label="${n}">${n.slice(0, 2)}</button>`).join('')}</div>` : ''}
     <div class="grid2"><label class="f">Nudge<select class="i" id="d${i}_nudge">${nudgeOpts(x.nudge || (x.due && diffDays(x.due, today()) > 7 ? 'leadup' : 'checkin'))}</select></label><label class="f">Store<input class="i" id="d${i}_store" value="${esc(x.store)}"></label></div>
     ${x.type === 'task' || x.type === 'recurring' ? remindFields('d' + i, { slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.remindAt || x.time }) : ''}
   </div>`;
@@ -1855,12 +1900,30 @@ function armedOk(el) {
 
 /* ============ actions ============ */
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+// the one-screen Add: anything typed into the title ("mow every sunday 9am") fills the fields left empty
+function fillFromTitle(x) {
+  if (!x || !x.title) return;
+  if (TODO_RE.test(x.title)) { x.title = x.title.replace(TODO_RE, '').trim(); x.type = 'todo'; return; }
+  if (x.type === 'todo' || x.type === 'project' || x.type === 'someday') return;
+  const pc = parseCapture(x.title), untouched = x.type === 'task' && !x.due && !x.time;
+  if (untouched && (pc.type === 'recurring' || pc.type === 'shop')) x.type = pc.type;
+  if (pc.title) x.title = pc.title;
+  if (!x.bucket && pc.bucket) x.bucket = pc.bucket;
+  if (x.type === 'shop') { x.qty = x.qty || pc.qty || ''; x.store = x.store || pc.store || ''; return; }
+  if (!x.due && pc.due) x.due = pc.due;
+  if (!x.time && pc.time) { x.time = pc.time; if (x.slot === undefined || x.slot === 0) { x.slot = 'time'; x.remindAt = pc.time; } }
+  if (x.type === 'recurring') { if (!x.days && pc.days) { x.days = pc.days; x.every = pc.every; } else if (untouched && pc.every) x.every = pc.every; }
+  if (x.time && !x.slot) { x.slot = 'time'; x.remindAt = x.time; }
+  if (x.type === 'task' && !x.due && !x.time) x.type = 'todo';
+}
 function readDrafts() {
   sheetData.drafts.forEach((x, i) => {
     x.title = val(`d${i}_title`).trim(); x.bucket = document.getElementById(`d${i}_bucket`) ? val(`d${i}_bucket`) : x.bucket; x.type = val(`d${i}_type`) || x.type;
     if (document.getElementById(`d${i}_qty`)) { x.qty = val(`d${i}_qty`).trim(); x.gift = document.getElementById(`d${i}_gift`).checked; x.store = val(`d${i}_store`).trim(); x.remindDate = val(`d${i}_rdate`) || null; x.remindAt = x.remindDate ? (val(`d${i}_rtime`) || null) : null; return; }
+    if (x.type === 'todo' || !document.getElementById(`d${i}_nudge`)) return;
     x.due = val(`d${i}_due`) || null;
     if (document.getElementById(`d${i}_every`)) x.every = parseInt(val(`d${i}_every`)) || 7;
+    if (x.type === 'recurring') { const dd = [...document.querySelectorAll(`[data-a="dday"][data-v^="${i}:"].on`)].map(b => +b.dataset.v.split(':')[1]); x.days = dd.length ? dd : null; if (dd.length) x.every = Math.max(1, Math.round(7 / dd.length)); }
     if (document.getElementById(`d${i}_time`)) x.time = val(`d${i}_time`) || null;
     x.nudge = val(`d${i}_nudge`); x.store = val(`d${i}_store`).trim();
     if (document.getElementById(`d${i}_slot`)) { const tmp = {}; readRemind('d' + i, tmp); x.slot = tmp.slot; x.remindAt = tmp.remindAt; }
@@ -1899,10 +1962,12 @@ async function act(a, el, ev) {
     }
     case 'savedrafts': {
       readDrafts();
+      if (sheet === 'capture') { fillFromTitle(sheetData.drafts[0]); sheetData.drafts = expandShop(sheetData.drafts); }
       const bad = sheetData.drafts.findIndex(x => !x.title);
       if (bad >= 0) { toast('Card ' + (bad + 1) + ' needs a title'); return; }
       let nShop = 0;
       sheetData.drafts.forEach(x => {
+        if (x.type === 'todo') { addTodo(x.title); return; }
         if (x.type === 'shop') { S.shop.push(newShop({ name: x.title, qty: x.qty || '', store: normStore(x.store), gift: !!x.gift, remindDate: x.remindDate || null, remindAt: x.remindDate ? x.remindAt || null : null })); nShop++; return; }
         const c = newCard({ title: x.title, bucket: x.bucket, type: x.type, store: x.store, nudge: x.nudge, slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.slot !== undefined ? x.remindAt : (x.time || null) });
         if (x.type === 'recurring') { const ev = x.every || 7; c.recur = { every: ev, lastDone: !x.days && x.due && x.due > today() ? addDays(x.due, -ev) : null, history: [] }; if (x.days && x.days.length) c.recur.days = x.days; }
@@ -1914,7 +1979,7 @@ async function act(a, el, ev) {
     }
     case 'voice': {
       const SR = plug('SpeechRecognition'); if (!SR) return;
-      try { await SR.requestPermissions(); const r = await SR.start({ language: 'en-US', maxResults: 1, partialResults: false, popup: true, prompt: 'Say it' }); const t = r && r.matches && r.matches[0]; if (t) { document.getElementById('capText').value = t; } } catch (e) { toast('Voice input failed'); }
+      try { await SR.requestPermissions(); const r = await SR.start({ language: 'en-US', maxResults: 1, partialResults: false, popup: true, prompt: 'Say it' }); const t = r && r.matches && r.matches[0]; if (t) { const f = document.getElementById('d0_title') || document.getElementById('capText'); if (f) f.value = t; } } catch (e) { toast('Voice input failed'); }
       break;
     }
     case 'askcancel': $('#askSave') && ($('#askSave').hidden = true); $('#askDel') && ($('#askDel').hidden = true); $('#cardBtns').hidden = false; break;
@@ -1979,6 +2044,8 @@ async function act(a, el, ev) {
       if (!c) { c = newCard({ title: (document.getElementById('pp_name') && val('pp_name').trim()) || pv.name || 'New project', bucket: (document.getElementById('pp_bucket') && val('pp_bucket')) || 'home', type: 'project' }); S.cards.push(c); }
       const r = addPastedSteps(c, pv); save(); openSheet('card', { id: c.id }); toast(r.n + (r.n === 1 ? ' step' : ' steps') + ' added' + (r.nb ? ' · ' + r.nb + ' to shopping' : '')); break;
     }
+    case 'review': go('today', 'review'); break;
+    case 'dday': el.classList.toggle('on'); break;
     case 'eday': { el.classList.toggle('on'); const ev = document.getElementById('e_every'); if (ev) ev.disabled = !!document.querySelector('[data-a="eday"].on'); break; }
     case 'todoitem': openSheet('todo', { id }); break;
     case 'todoadd': { const inp = document.getElementById('todoAdd'); if (inp && addTodo(inp.value)) { render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }
@@ -2062,7 +2129,7 @@ async function act(a, el, ev) {
     case 'delfact': { const p = S.people.find(x => x.id === id); if (!armedOk(el)) return; readPerson(p); p.facts = p.facts.filter(x => x.id !== v); save(); renderSheet(); break; }
     case 'addidea': { const p = S.people.find(x => x.id === id); const t = val('i_text').trim(); if (!t) return; readPerson(p); p.ideas.push({ id: uid(), text: t, cost: parseFloat(val('i_cost')) || 0, note: val('i_note').trim().slice(0, 300), bought: false }); save(); renderSheet(); break; }
     case 'ideabought': { const p = S.people.find(x => x.id === id); readPerson(p); const i = p.ideas.find(x => x.id === v); i.bought = el.checked; i.boughtAt = el.checked ? today() : null; { const li = linkedShop({ personId: p.id, ideaId: i.id }); if (li) setShopBought(li, el.checked); } save(); renderSheet(); break; }
-    case 'saveperson': { const p = S.people.find(x => x.id === id); readPerson(p); syncBirthdayCard(p); closeSheet(); save(); toast('Saved'); break; }
+    case 'saveperson': { const p = S.people.find(x => x.id === id); readPerson(p); syncPersonName(p); syncBirthdayCard(p); closeSheet(); save(); toast('Saved'); break; }
     case 'newfund': openSheet('fund', {}); break;
     case 'fund': openSheet('fund', { id }); break;
     case 'savefund': {
@@ -2164,6 +2231,16 @@ async function act(a, el, ev) {
     case 'bcolor': { const b = S.buckets.find(x => x.id === id); if (b) { b.color = v; save(); render(); } break; }
     case 'calmode': { (S.settings.calModes = S.settings.calModes || {})[id] = v; save(); evCache = {}; render(); loadEvents(); break; }
   }
+}
+// a name given to Wife or Daughter replaces that word across the app: the bucket, day markers ("Sarah works"), cards and to-dos
+function syncPersonName(p) {
+  const b = S.buckets.find(x => x.id === p.bucket); if (!b || (b.id !== 'wife' && b.id !== 'daughter')) return;
+  const nw = (p.name || '').trim(), old = b.name; if (!nw || nw === old) return;
+  const re = new RegExp('\\b' + old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+  b.name = nw;
+  S.markers.forEach(m => { m.name = m.name.replace(re, nw); });
+  S.cards.forEach(c => { c.title = c.title.replace(re, nw); });
+  (S.todos || []).forEach(x => { x.title = x.title.replace(re, nw); });
 }
 function readPerson(p) {
   if (!document.getElementById('p_name')) return;
@@ -2312,8 +2389,9 @@ document.addEventListener('change', ev => {
   if (ev.target.id === 'mi_file') { moneyReadFile(); return; }
   const el = ev.target; if (!S || !el.dataset) return;
   if (el.dataset.a === 'checkin') { S.settings.checkins[+el.dataset.v] = el.value; save(); }
+  if (el.dataset.a === 'reviewat' && el.value) { S.settings.reviewAt = el.value; save(); }
   if (el.dataset.a === 'lockmin') { S.settings.lockMinutes = +el.value; save(); }
-  if (sheet === 'drafts' && /^d\d+_type$/.test(el.id || '')) { readDrafts(); renderSheet(); }
+  if ((sheet === 'drafts' || sheet === 'capture') && /^d\d+_type$/.test(el.id || '')) { readDrafts(); sheetData.drafts.forEach(x => { x.fresh = false; }); renderSheet(); }
   if (el.dataset.mkpattern) { const v2 = el.value; document.getElementById('mk_week').hidden = !(v2 === '1' || v2 === '2'); document.getElementById('mk_cycle').hidden = v2 !== 'cycle'; document.getElementById('mk_startwrap').hidden = !(v2 === '2' || v2 === 'cycle'); }
   if (el.dataset.remind) { const w = document.getElementById(el.dataset.remind + '_remindwrap'); if (w) w.hidden = el.value !== 'time'; }
   const tm = (el.id || '').match(/^(e|d\d+)_time$/);
@@ -2327,6 +2405,7 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && (ev.target.id === 'hValue' || ev.target.id === 'hLabel')) { ev.preventDefault(); const b = document.querySelector('[data-a="haddentry"]'); if (b) act('haddentry', b); }
   if (ev.key === 'Escape' && sheet) closeSheet();
   if (ev.key === 'Enter' && ev.target.id === 'capText' && !ev.shiftKey) { ev.preventDefault(); act('parse', ev.target); }
+  if (ev.key === 'Enter' && ev.target.id === 'd0_title' && sheet === 'capture') { ev.preventDefault(); act('savedrafts', ev.target); }
   if (ev.key === 'Enter' && ev.target.id === 'todoAdd') { ev.preventDefault(); act('todoadd', ev.target); }
   if (ev.key === 'Enter' && ev.target.id === 'shopAdd') { ev.preventDefault(); act('shopadd', ev.target); }
 });

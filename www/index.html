@@ -220,7 +220,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.11.30.1';
+const APP_VERSION = '2026.11.30.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1085,7 +1085,8 @@ function render() {
   if (!S) return;
   const app = $('#app'), tw = $('.tl-wrap'), keepScroll = tw && tab === 'calendar' ? tw.scrollTop : null;
   let h = '';
-  if (tab === 'today') h = renderToday();
+  if (view && view.startsWith('proj:')) h = renderProject(view.slice(5));
+  else if (tab === 'today') h = renderToday();
   else if (tab === 'calendar') h = renderCalendar();
   else if (tab === 'buckets') h = view === 'lists' ? renderLists() : view && view.startsWith('homeinfo') ? renderHomeInfo(view.split(':')[1] || null) : view ? renderBucket(view) : renderBuckets();
   else if (tab === 'money') h = renderMoney();
@@ -1243,6 +1244,26 @@ function projectRow(c) {
   return `<div class="card bk" style="${bStyle(c.bucket)}" data-a="open" data-id="${c.id}"><div class="body"><div class="title">${esc(c.title)}</div>
     <div class="meta"><span>${esc(bucketName(c.bucket))}</span><span>${d}/${n} steps</span>${mins ? `<span>${Math.round(mins / 6) / 10}h logged</span>` : ''}${stalled(c) ? '<span class="pill crit">Stalled</span>' : ''}</div>
     <div class="bar" style="margin-top:8px"><i style="width:${n ? d / n * 100 : 0}%"></i></div></div></div>`;
+}
+
+function renderProject(id) {
+  const c = S.cards.find(x => x.id === id); if (c && c.type !== 'project') { setTimeout(() => { if (view === 'proj:' + id) { view = null; back(); } }, 0); }
+  if (!c) return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div></header><main class="wrap"><div class="empty">Project not found</div></main>`;
+  const steps = c.checklist || [], n = steps.length, d = steps.filter(x => x.done).length, nx = nextStep(c);
+  const spend = c.spend || [], total = spend.reduce((a, x) => a + x.amt, 0), buy = S.shop.filter(x => x.cardId === c.id && !x.bought);
+  const mins = (c.sessions || []).reduce((a, x) => a + x.min, 0);
+  return `<header class="top wrap"><div class="row between"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button><button class="btn small" data-a="editcard" data-id="${c.id}">Edit</button></div>
+  <h1 style="margin-top:6px">${esc(c.title)}</h1><div class="sub">${esc(bucketName(c.bucket))}${c.done ? ' · Finished ' + fmtDateL(c.doneAt) : ''}</div></header><main class="wrap"><div class="stack">
+  <div class="card" style="flex-direction:column;align-items:stretch"><div class="row between"><b>${d} of ${n} steps</b><span class="muted small">${n ? Math.round(d / n * 100) : 0}%</span></div><div class="bar" style="margin-top:8px"><i style="width:${n ? d / n * 100 : 0}%"></i></div></div>
+  ${nx ? `<div class="section-label">Next</div><div class="card"><div class="body"><div class="title">${esc(nx.text)}</div>${nx.section ? `<div class="meta"><span>${esc(nx.section)}</span></div>` : ''}</div><div class="right"><button class="btn small primary" data-a="step" data-id="${c.id}" data-step="${nx.id}">Done</button></div></div>` : ''}
+  <div class="section-label">Spent</div><div class="card" style="flex-direction:column;align-items:stretch;gap:6px"><div class="row between"><b>${mny(total)}</b></div>
+    ${spend.slice().reverse().map(x => `<div class="row between small"><span>${esc(x.note || 'Purchase')} <span class="muted">${fmtDate(x.date)}</span></span><span class="row" style="gap:6px">${mny(x.amt)}<button class="btn small ghost" data-a="pjspenddel" data-id="${c.id}" data-v="${x.id}" aria-label="Remove">✕</button></span></div>`).join('')}
+    <div class="row"><input class="i num" id="pj_amt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0.00" style="max-width:110px"><input class="i" id="pj_note" placeholder="What for"><button class="btn" data-a="pjspend" data-id="${c.id}">Add</button></div></div>
+  ${buy.length ? `<div class="section-label">To buy</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${buy.map(x => `<div class="check"><span>${esc((x.qty ? x.qty + ' ' : '') + x.name)}${x.store ? ` <span class="muted small">${esc(x.store)}</span>` : ''}</span><button class="btn small" data-a="shopbuy" data-id="${x.id}">Bought</button></div>`).join('')}</div>` : ''}
+  <div class="section-label">Steps</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">
+    ${steps.map((x, i) => `${x.section && (i === 0 || steps[i - 1].section !== x.section) ? `<div class="small" style="font-weight:700;margin:10px 0 2px">${esc(x.section)}</div>` : ''}<label class="check ${x.done ? 'done' : ''}"><input type="checkbox" data-a="togglestep" data-id="${c.id}" data-step="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span></label>`).join('') || '<div class="empty">No steps yet</div>'}</div>
+  <p class="small muted" style="margin:0">Last progress ${fmtDateL(c.lastProgress || c.created)}${mins ? ' · ' + Math.round(mins / 6) / 10 + ' hours logged' : ''}</p>
+  </div></main>`;
 }
 
 function renderBucket(id) {
@@ -1941,7 +1962,10 @@ async function act(a, el, ev) {
     case 'sheet': if (v === 'mimport') moneyDraft = null; openSheet(v); break;
     case 'capture': openSheet('capture', { date: tab === 'calendar' ? (view && view.startsWith('day:') ? view.slice(4) : calSel) : null }); break; // adding from a picked day goes on that day
     case 'showall': showAll = true; render(); break;
-    case 'open': if (card) openSheet('card', { id, date: el.dataset.v || null }); break;
+    case 'open': if (card && card.type === 'project') { if (sheet) closeSheet(); go(tab, 'proj:' + id); } else if (card) openSheet('card', { id, date: el.dataset.v || null }); break;
+    case 'editcard': if (card) openSheet('card', { id }); break;
+    case 'pjspend': { const a = parseFloat(val('pj_amt')); if (!card || !(a > 0)) { toast('Enter an amount'); return; } (card.spend = card.spend || []).push({ id: uid(), amt: Math.round(a * 100) / 100, note: val('pj_note').trim().slice(0, 80), date: today() }); save(); render(); break; }
+    case 'pjspenddel': if (card) { card.spend = (card.spend || []).filter(x => x.id !== v); save(); render(); } break;
     case 'done': if (card) { if (sheet) closeSheet(); completeCard(card); } break;
     case 'nottoday': if (card) notToday(card); break;
     case 'step': if (card) completeCard(card, { step: el.dataset.step }); break;
@@ -2005,12 +2029,12 @@ async function act(a, el, ev) {
     case 'delcard':
       if (card && card.type === 'recurring' && !el.dataset.scope) { $('#cardBtns').hidden = true; $('#askDel').hidden = false; break; }
       if (card && el.dataset.scope === 'one') { skipOcc(card, occDate(card)); closeSheet(); save(); toast('Deleted'); break; }
-      if (card && (el.dataset.scope === 'all' || armedOk(el))) { S.cards = S.cards.filter(c => c !== card && !(el.dataset.scope === 'all' && c.fromId === card.id && !c.done)); S.shop = S.shop.filter(x => x.cardId !== card.id || x.bought); closeSheet(); save(); toast('Deleted'); } break;
+      if (card && (el.dataset.scope === 'all' || armedOk(el))) { S.cards = S.cards.filter(c => c !== card && !(el.dataset.scope === 'all' && c.fromId === card.id && !c.done)); S.shop = S.shop.filter(x => x.cardId !== card.id || x.bought); closeSheet(); if (view === 'proj:' + card.id) back(); save(); toast('Deleted'); } break;
     case 'togglestep': {
       if (!card) return; const s = card.checklist.find(x => x.id === el.dataset.step); s.done = el.checked;
       { const li = linkedShop({ cardId: card.id, stepId: s.id }); if (li) setShopBought(li, s.done); }
       if (s.done) { card.lastProgress = today(); if (card.type === 'project') S.completions.push({ cardId: card.id, bucket: card.bucket, date: today(), title: card.title + ': ' + s.text }); }
-      save(); if (!el.dataset.keep) renderSheet(); break;
+      save(); if (!el.dataset.keep) { if (sheet) renderSheet(); render(); } break;
     }
     case 'addstep': { const t = val('newStep').trim(); if (!t || !card) return; card.checklist.push({ id: uid(), text: t, done: false }); save(); renderSheet(); break; }
     case 'stepup': { const i = +v; if (i > 0) { const a2 = card.checklist; [a2[i - 1], a2[i]] = [a2[i], a2[i - 1]]; save(); renderSheet(); } break; }

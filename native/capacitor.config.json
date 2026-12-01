@@ -9,6 +9,10 @@
       "channelUrl": "",
       "updateUrl": "",
       "resetWhenUpdate": true
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_hestia",
+      "iconColor": "#E8762B"
     }
   }
 }

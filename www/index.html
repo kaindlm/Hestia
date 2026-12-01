@@ -234,7 +234,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.01.1';
+const APP_VERSION = '2026.12.01.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1384,7 +1384,9 @@ function todayEventsCard() {
 function todoCard() {
   const rows = S.todos.map(todoRow).join('');
   return `<div class="section-label">To do</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${rows}
-    <div class="row" style="padding:8px 0;gap:6px"><input class="i" id="todoAdd" placeholder="Add a to-do" style="flex:1" autocomplete="off"><button class="btn" data-a="todoadd">Add</button></div></div>`;
+    <div class="row" style="padding:8px 0;gap:6px"><input class="i" id="todoAdd" placeholder="Add a to-do" style="flex:1" autocomplete="off"><button class="btn" data-a="todoadd">Add</button></div>
+    <div id="todoBks" hidden style="padding:0 0 10px"><div class="chips">${S.buckets.map(b => `<button class="chip" data-a="todobk" data-v="${b.id}">${esc(b.name)}</button>`).join('')}</div>
+    <div class="grid2" style="margin-top:8px"><label class="f">Date<input class="i" type="date" id="todoDate"></label><label class="f">Time<input class="i" type="time" id="todoTime"></label></div></div></div>`;
 }
 function addTodo(title, bucket) { title = title.trim().slice(0, 200); if (!title) return false; title = title[0].toUpperCase() + title.slice(1); S.todos.push({ id: uid(), title, bucket: bucket || null, created: today(), remindDate: null, remindAt: null }); save(); return true; }
 function todoRow(x) { const meta = [x.bucket ? esc(bucketName(x.bucket)) : '', x.remindDate ? fmtDate(x.remindDate) + (x.remindAt ? ' ' + fmtTime(x.remindAt) : '') : ''].filter(Boolean).join(' · ');
@@ -2115,7 +2117,8 @@ async function act(a, el, ev) {
     case 'dday': el.classList.toggle('on'); break;
     case 'eday': { el.classList.toggle('on'); const ev = document.getElementById('e_every'); if (ev) ev.disabled = !!document.querySelector('[data-a="eday"].on'); break; }
     case 'todoitem': openSheet('todo', { id }); break;
-    case 'todoadd': { const inp = document.getElementById('todoAdd'); if (inp && addTodo(inp.value)) { render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }
+    case 'todobk': { const on = !el.classList.contains('on'); document.querySelectorAll('[data-a="todobk"]').forEach(b => b.classList.remove('on')); if (on) el.classList.add('on'); break; }
+    case 'todoadd': { const inp = document.getElementById('todoAdd'), bk = document.querySelector('[data-a="todobk"].on'), dt = val('todoDate'), tm = val('todoTime'); if (inp && addTodo(inp.value, bk ? bk.dataset.v : null)) { if (dt || tm) { const x = S.todos[S.todos.length - 1]; x.remindDate = dt || today(); x.remindAt = tm || null; save(); scheduleNotifications(); } render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }
     case 'tododone': { const x = S.todos.find(y => y.id === id); if (!x) return; S.todos = S.todos.filter(y => y !== x); S.completions.push({ todoId: x.id, date: today(), title: x.title }); if (S.completions.length > 20000) S.completions.splice(0, S.completions.length - 20000); save(); scheduleNotifications(); setTimeout(render, 250); toast('Done'); break; }
     case 'savetodo': { const x = S.todos.find(y => y.id === id); if (!x) return; x.title = val('td_title').trim().slice(0, 200) || x.title; x.bucket = val('td_bucket') || null; x.remindDate = val('td_date') || null; x.remindAt = x.remindDate ? val('td_time') || null : null; save(); scheduleNotifications(); closeSheet(); toast(x.remindDate ? 'Reminder set for ' + fmtDate(x.remindDate) : 'Saved'); break; }
     case 'deltodo': if (armedOk(el)) { S.todos = S.todos.filter(y => y.id !== id); save(); scheduleNotifications(); closeSheet(); toast('Deleted'); } break;
@@ -2464,7 +2467,9 @@ document.addEventListener('change', ev => {
   const tm = (el.id || '').match(/^(e|d\d+)_time$/);
   if (tm && el.value) { const sl = document.getElementById(tm[1] + '_slot'), r = document.getElementById(tm[1] + '_remind'); if (sl && r && (sl.value !== 'time' || !r.value)) { sl.value = 'time'; r.value = el.value; document.getElementById(tm[1] + '_remindwrap').hidden = false; } }
 });
+document.addEventListener('mousedown', ev => { if (ev.target.closest && ev.target.closest('[data-a="todobk"]')) ev.preventDefault(); }); // keep the keyboard up while picking a bucket
 document.addEventListener('input', ev => {
+  if (ev.target.id === 'todoAdd') { const c = document.getElementById('todoBks'); if (c) c.hidden = !ev.target.value.trim(); }
   if (ev.target.id === 'homeSearch') { const r = document.getElementById('homeResults'), f = document.getElementById('homeFolders'), q = ev.target.value; r.innerHTML = homeSearchHtml(q); if (f) f.hidden = !!q.trim(); }
 });
 document.addEventListener('keydown', ev => {

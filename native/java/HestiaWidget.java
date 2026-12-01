@@ -378,6 +378,7 @@ public class HestiaWidget extends AppWidgetProvider {
         row.setTextColor(R.id.r_title, fg);
         row.setTextViewText(R.id.r_meta, "todo".equals(it.kind) ? "To do" : meta(it, today));
         row.setTextColor(R.id.r_meta, it.overdue ? (dark ? 0xFFF5A623 : 0xFFA96404) : muted);
+        if ("event".equals(it.kind)) row.setViewVisibility(R.id.r_done, View.INVISIBLE); // events are just to know about, nothing to check off
         row.setTextColor(R.id.r_done, it.pinned ? (dark ? 0xFFFE8A8A : 0xFFBA0517) : (dark ? it.colorDark : it.color));
         return row;
     }

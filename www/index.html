@@ -37,6 +37,20 @@ header.top .sub{color:var(--muted);font-size:13px}
 .row{display:flex;align-items:center;gap:10px}
 .between{justify-content:space-between}
 .stack{display:flex;flex-direction:column;gap:10px}
+.rv-notes{display:flex;flex-direction:column;gap:2px;margin-top:14px;padding:0 2px}
+.rv-day{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px 8px;margin-top:12px;box-shadow:var(--shadow)}
+.rv-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:700;font-size:17px;margin-bottom:2px}
+.rv-h span{font-weight:400;font-size:13px;color:var(--muted);text-align:right}
+.rv-g{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 0}
+.rv-r{display:flex;align-items:center;gap:12px;min-height:40px;padding:4px 0}
+.rv-r+.rv-r{border-top:1px solid var(--line)}
+.rv-r .t{flex:1;min-width:0}
+.rv-r .w{font-size:13px;color:var(--muted);white-space:nowrap}
+.rv-bar{flex:0 0 4px;align-self:stretch;margin:4px 0;border-radius:2px;background:var(--b)}
+.rv-ring{flex:0 0 14px;height:14px;border-radius:50%;border:2px solid var(--b,var(--muted))}
+.rv-check{flex:0 0 14px;font-style:normal;font-size:13px;color:var(--ok);text-align:center}
+.rv-r.done .t{color:var(--muted)}
+.rv-r input[type=checkbox]{margin:0;width:18px;height:18px;flex:0 0 18px}
 .section-label{font-size:13px;font-weight:700;color:var(--fg);margin:20px 0 8px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 14px;display:flex;gap:12px;align-items:flex-start}
 .card .body{flex:1;min-width:0}
@@ -389,6 +403,7 @@ function actualAvg(c) {
 // reminder time: one of the three check-ins (slot 0-2), or a set time (slot 'time' with remindAt)
 function remindTime(c) { return c.slot === 'time' && c.remindAt ? c.remindAt : S.settings.checkins[+c.slot || 0]; }
 function remindLabel(c) { return c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) : ['Morning', 'After work', 'Evening'][+c.slot || 0] + ' check-in'; }
+function cardEvents(d) { return S.cards.filter(c => c.type === 'event' && !c.done && c.due === d).sort((a, b) => (a.time || '').localeCompare(b.time || '')); }
 function effectiveDue(c) { return c.type === 'recurring' ? recurDue(c) : c.due; }
 function isSnoozed(c) { return c.snoozeUntil && c.snoozeUntil > today(); }
 function nextStep(c) { return (c.checklist || []).find(x => !x.done); }
@@ -665,18 +680,18 @@ async function scheduleEvents(from, to) {
 }
 function overview(d, evOn, dueOverride) {
   const evTime = e => e.allDay ? '' : fmtTime(hm(e.begin)) + ' ';
-  const due = dueOverride || S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (d === today() ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
+  const due = dueOverride || S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.type !== 'event' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (d === today() ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
   const todo = due.map(c => (c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) + ' ' : '') + c.title).concat((S.todos || []).map(x => x.title));
   const dayEvs = evOn(d).filter(e => !e.hidden && !e.marker && !e.bday && !e.holiday);
   const hols = evOn(d).filter(e => e.holiday && !e.bday).map(e => e.title || 'Holiday');
-  const evLines = dayEvs.map(e => e.busy ? 'Busy ' + (e.allDay ? 'all day' : fmtTime(hm(e.begin)) + '–' + fmtTime(hm(e.end))) : evTime(e) + (e.title || '(No title)'));
+  const evLines = dayEvs.map(e => e.busy ? 'Busy ' + (e.allDay ? 'all day' : fmtTime(hm(e.begin)) + '–' + fmtTime(hm(e.end))) : evTime(e) + (e.title || '(No title)')).concat(cardEvents(d).map(c => (c.time ? fmtTime(c.time) + ' ' : '') + c.title));
   const marks = S.markers.filter(m => !m.draft && markerOn(m, d)).map(m => m.name);
   const bdays = evOn(d).filter(e => e.bday).map(bdayName).concat(hols);
   const ahead = [];
   for (let i = 1; i <= 7; i++) {
     const x = addDays(d, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short' });
     evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
-    S.cards.filter(c => !c.done && c.type === 'task' && c.due === x).forEach(c => ahead.push(dn + ': ' + c.title));
+    S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'event') && c.due === x).forEach(c => ahead.push(dn + ': ' + (c.type === 'event' && c.time ? fmtTime(c.time) + ' ' : '') + c.title));
   }
   // Sundays: a nudge to make a backup, or with weekly backups on, to copy one off the phone about once a month
   const mt = meta(), sun = parseYmd(d).getDay() === 0, stale = x => x ? diffDays(d, x) >= 30 : diffDays(d, S.created || d) >= 7;
@@ -708,7 +723,8 @@ async function doSchedule() {
       const ov = overview(d, evOn, (S.settings.pausedUntil && d <= S.settings.pausedUntil) ? [] : null), mat = morning(d);
       if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true }, extra: { review: d } });
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
-      const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
+      cardEvents(d).filter(c => c.slot === 'time' && c.remindAt).forEach(c => { const at = parseYmd(d); const [h, m] = c.remindAt.split(':').map(Number); at.setHours(h, m, 0, 0); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: c.title, body: c.time ? fmtTime(c.time) : 'Today', schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } }); });
+      const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.type !== 'event' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
       const byTime = {};
       dayDue.forEach(c => {
         let tm = remindTime(c);
@@ -799,8 +815,8 @@ function hestiaItems(from, to) {
     if (c.type === 'recurring') {
       let d = recurDue(c); if (d < today()) d = today(); let first = true, n = 0;
       while (d <= to && n < 60) { if (d >= from && !(S.settings.pausedUntil && d <= S.settings.pausedUntil) && !(c.recur.skip || []).includes(d)) out.push({ id: c.id, title: c.title, date: d, time: null, kind: 'recurring', repeat: !first, bucket: c.bucket }); d = recurNextAfter(c, d); first = false; n++; }
-    } else if (c.due && c.due >= from && c.due <= to) out.push({ id: c.id, title: c.title, date: c.due, time: c.time, kind: c.kind === 'birthday' ? 'birthday' : 'task', pinned: c.nudge === 'persistent', bucket: c.bucket });
-    else if (c.due && c.due < today() && from <= today() && today() <= to) out.push({ id: c.id, title: c.title, date: today(), time: c.time, kind: 'task', overdue: true, bucket: c.bucket });
+    } else if (c.due && c.due >= from && c.due <= to) out.push({ id: c.id, title: c.title, date: c.due, time: c.time, kind: c.kind === 'birthday' ? 'birthday' : c.type === 'event' ? 'event' : 'task', pinned: c.nudge === 'persistent', bucket: c.bucket });
+    else if (c.type !== 'event' && c.due && c.due < today() && from <= today() && today() <= to) out.push({ id: c.id, title: c.title, date: today(), time: c.time, kind: 'task', overdue: true, bucket: c.bucket });
   }
   return out;
 }
@@ -989,7 +1005,7 @@ function pushWidget() {
     // so the widget can page to any month: done history, far-off tasks, repeat rules and marker rules
     const col = b => { const bc = bucketColor(b); return { c: bc.light, cd: bc.dark, o: b ? PALETTE[(S.buckets.find(x => x.id === b) || {}).color || 'gray'][3] : '#fff' }; };
     const hist = S.completions.map(x => ({ d: x.date, t: x.title }));
-    const later = S.cards.filter(c => !c.done && c.type === 'task' && c.due && c.due > last).map(c => ({ d: c.due, t: c.title, ...col(c.bucket) }));
+    const later = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'event') && c.due && c.due > last).map(c => ({ d: c.due, t: c.title, ...col(c.bucket) }));
     const rules = S.cards.filter(c => !c.done && c.type === 'recurring' && c.recur).flatMap(c => { const base = { s: (c.recur.skip || []).filter(d => d > last), t: c.title, ...col(c.bucket) }, from = recurDue(c) < t ? t : recurDue(c);
       return recurDays(c) ? recurDays(c).map(wd => { let n = from; while (parseYmd(n).getDay() !== wd) n = addDays(n, 1); return { ...base, n, e: 7 }; }) : [{ ...base, n: from, e: c.recur.every }]; });
     const mrules = S.markers.filter(m => !m.draft).map(m => ({ type: m.type, start: m.start || '', end: m.end || '', every: m.every || 0, days: m.days || [], on: m.on || 0, off: m.off || 0, add: m.add || [], skip: m.skip || [], c: paletteOf(m.color).light, cd: paletteOf(m.color).dark }));
@@ -1005,7 +1021,7 @@ async function takeWidgetActions() {
   const H = HN(); if (!H || !S) return;
   try {
     const r = await H.takeWidgetActions(); const ids = r.done || [];
-    let n = 0; ids.forEach(id => { const td = S.todos.find(x => x.id === id); if (td) { S.todos = S.todos.filter(x => x !== td); S.completions.push({ todoId: td.id, date: today(), title: td.title }); n++; return; } const c = S.cards.find(x => x.id === id); if (c && !c.done && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
+    let n = 0; ids.forEach(id => { const td = S.todos.find(x => x.id === id); if (td) { S.todos = S.todos.filter(x => x !== td); S.completions.push({ todoId: td.id, date: today(), title: td.title }); n++; return; } const c = S.cards.find(x => x.id === id); if (c && !c.done && c.type !== 'event' && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
     if (n) { save(); render(); toast(n + ' done from the widget'); }
   } catch (e) {}
 }
@@ -1141,29 +1157,40 @@ function renderReview() {
   const t = today(), evs = reviewEvs || [], evOn = d => evs.filter(e => evDay(e, false) <= d && d <= evDay(e, true));
   if (reviewEvsDay !== t) loadReviewEvents();
   const todayEvs = evOn(t), special = todayEvs.filter(e => e.bday || e.holiday).map(e => e.bday ? bdayName(e) : (e.title || 'Holiday'));
-  const cal = todayEvs.filter(e => !e.hidden && !e.marker && !e.bday && !e.holiday).sort((a, b) => (b.allDay - a.allDay) || (a.begin - b.begin));
   const marks = S.markers.filter(m => !m.draft && markerOn(m, t)).map(m => m.name);
-  const items = todayList();
-  const yest = addDays(t, -1), doneT = doneOn(t), doneY = doneOn(yest);
-  const ahead = [];
-  for (let i = 1; i <= 7; i++) {
-    const x = addDays(t, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-    evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push([dn, e.bday ? bdayName(e) : (e.allDay ? '' : fmtTime(hm(e.begin)) + ' ') + (e.title || '(No title)')]));
-    hestiaItems(x, x).forEach(it => ahead.push([dn, (it.time ? fmtTime(it.time) + ' ' : '') + it.title]));
-  }
   const ov = overview(t, evOn) || { large: '' }, extra = ov.large.split('\n').filter(l => /^(Import last month|Save a backup|Back up Hestia|Weight:|Weigh yourself)/.test(l));
-  const sec = (label, rows) => rows.length ? `<div class="section-label">${label}</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${rows.join('')}</div>` : '';
-  const row = (a, b, act) => `<div class="check" ${act || ''} style="${act ? 'cursor:pointer' : ''}">${a ? `<span style="flex:0 0 76px" class="muted small">${a}</span>` : ''}<span>${b}</span></div>`;
-  return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Daily review</h1><div class="sub">${parseYmd(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></header><main class="wrap">
-    ${special.length || marks.length || extra.length ? `<div class="card" style="flex-direction:column;align-items:stretch;gap:4px;margin-top:12px">${special.concat(marks).map(x => `<b>${esc(x)}</b>`).join('')}${extra.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
-    ${sec('Calendar', cal.map(e => row(e.allDay ? 'All day' : fmtTime(hm(e.begin)), e.busy ? 'Busy until ' + fmtTime(hm(e.end)) : esc(e.title || '(No title)'))))}
-    ${sec('Due today', items.map(x => row(x.over > 0 ? x.over + 'd late' : x.c.slot === 'time' && x.c.remindAt ? fmtTime(x.c.remindAt) : x.c.time ? fmtTime(x.c.time) : '', esc(x.c.title), `data-a="open" data-id="${x.c.id}"`)))}
-    ${sec('To do', (S.todos || []).map(x => row('', esc(x.title), `data-a="todoitem" data-id="${x.id}"`)))}
-    ${sec('Done today', doneT.map(x => row('', esc(x.title))))}
-    ${sec('Done yesterday', doneY.map(x => row('', esc(x.title))))}
-    ${sec('Coming up', ahead.map(([a, b]) => row(esc(a), esc(b))))}
-    ${!cal.length && !items.length && !(S.todos || []).length && !ahead.length && !special.length ? '<div class="empty">Nothing on the books</div>' : ''}
-  </main>`;
+  const evColor = e => '--b:' + (hexColor(e.color) || '#3f7fd9');
+  // one day's events: phone calendars plus Hestia events, birthdays and holidays first
+  const dayEvents = (d, first) => {
+    const cal = evOn(d).filter(e => !e.hidden && !e.marker && (first ? !e.bday && !e.holiday : !e.busy && evDay(e, false) === d))
+      .map(e => ({ sort: e.bday || e.holiday ? '00' : e.allDay ? '01' : '1' + pad(new Date(e.begin).getHours()) + pad(new Date(e.begin).getMinutes()), style: e.busy ? '--b:var(--muted)' : evColor(e), title: e.bday ? bdayName(e) : e.busy ? 'Busy' : (e.title || '(No title)'), when: e.allDay ? '' : fmtTime(hm(e.begin)) + (e.busy ? '–' + fmtTime(hm(e.end)) : '') }));
+    const own = cardEvents(d).map(c => ({ sort: c.time ? '1' + c.time.replace(':', '') : '01', style: bStyle(c.bucket), title: c.title, when: c.time ? fmtTime(c.time) : '', act: `data-a="open" data-id="${c.id}"` }));
+    return cal.concat(own).sort((x, y) => x.sort.localeCompare(y.sort));
+  };
+  const evRow = e => `<div class="rv-r" ${e.act || ''} style="${e.style}${e.act ? ';cursor:pointer' : ''}"><i class="rv-bar"></i><span class="t">${esc(e.title)}</span>${e.when ? `<span class="w">${e.when}</span>` : ''}</div>`;
+  const taskRow = (title, when, act, style) => `<div class="rv-r" ${act || ''} style="${style || ''}${act ? ';cursor:pointer' : ''}"><i class="rv-ring"></i><span class="t">${esc(title)}</span>${when ? `<span class="w">${when}</span>` : ''}</div>`;
+  const group = (label, rows) => rows.length ? `<div class="rv-g">${label}</div>${rows.join('')}` : '';
+  const block = (head, sub, inner) => inner ? `<section class="rv-day"><div class="rv-h">${head}${sub ? `<span>${sub}</span>` : ''}</div>${inner}</section>` : '';
+  // today
+  const items = todayList(), doneT = doneOn(t), doneY = doneOn(addDays(t, -1));
+  const tEvents = dayEvents(t, true).map(evRow);
+  const tTasks = items.map(x => taskRow(x.c.title, x.over > 0 ? x.over + 'd late' : x.c.slot === 'time' && x.c.remindAt ? fmtTime(x.c.remindAt) : x.c.time ? fmtTime(x.c.time) : '', `data-a="open" data-id="${x.c.id}"`, bStyle(x.c.bucket)))
+    .concat((S.todos || []).map(x => `<label class="rv-r"><input type="checkbox" data-a="tododone" data-id="${x.id}" aria-label="Done: ${esc(x.title)}"><span class="t" data-a="todoitem" data-id="${x.id}">${esc(x.title)}</span>${x.bucket ? `<span class="w">${esc(bucketName(x.bucket))}</span>` : ''}</label>`));
+  const tDone = doneT.map(x => `<div class="rv-r done"><i class="rv-check">✓</i><span class="t">${esc(x.title)}</span></div>`);
+  const notes = special.concat(marks).map(x => `<b>${esc(x)}</b>`).concat(extra.map(x => `<span>${esc(x)}</span>`));
+  let h = `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Daily review</h1><div class="sub">${parseYmd(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div></header><main class="wrap">`;
+  if (notes.length) h += `<div class="rv-notes">${notes.join('')}</div>`;
+  h += block('Today', '', group('Events', tEvents) + group('Tasks', tTasks) + group('Done', tDone)) || `<section class="rv-day"><div class="rv-h">Today</div><div class="muted">Nothing on the books</div></section>`;
+  // the week ahead, one block per day that has something
+  for (let i = 1; i <= 7; i++) {
+    const x = addDays(t, i), dd = parseYmd(x);
+    const evsX = dayEvents(x, false).map(evRow);
+    const tasksX = hestiaItems(x, x).filter(it => it.kind !== 'event' && it.kind !== 'birthday').map(it => taskRow(it.title, it.time ? fmtTime(it.time) : '', `data-a="open" data-id="${it.id}" data-v="${x}"`, bStyle(it.bucket)));
+    const mk = S.markers.filter(m => !m.draft && markerOn(m, x)).map(m => m.name);
+    h += block(i === 1 ? 'Tomorrow' : dd.toLocaleDateString(undefined, { weekday: 'long' }), dd.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + (mk.length ? ' · ' + esc(mk.join(', ')) : ''), group('Events', evsX) + group('Tasks', tasksX));
+  }
+  if (doneY.length) h += block('Yesterday', 'Done', doneY.map(x => `<div class="rv-r done"><i class="rv-check">✓</i><span class="t">${esc(x.title)}</span></div>`).join(''));
+  return h + '</main>';
 }
 function renderToday() {
   if (view === 'review') return renderReview();
@@ -1178,6 +1205,7 @@ function renderToday() {
     ${paused() ? `<div class="banner"><span>Recurring cards paused until ${fmtDate(S.settings.pausedUntil)}</span><button class="btn small" data-a="unpause">Resume</button></div>` : ''}
     ${S.settings.lastWeather && S.settings.lastWeather.rain >= .25 && S.settings.lastWeather.date === t ? `<div class="banner"><span>${S.settings.lastWeather.rain} in of rain. Watering cards moved to tomorrow.</span></div>` : ''}
     ${tripBanner()}${markerToday()}${freeLine()}
+    ${todayEventsCard()}
     ${todoCard()}
     <div class="strip">${strip}</div>
     <div class="section-label">${items.length ? items.length + (items.length === 1 ? ' thing' : ' things') : 'Nothing due'}</div>
@@ -1271,6 +1299,8 @@ function renderBucket(id) {
   const cs = S.cards.filter(c => c.bucket === id && !c.done && c.type !== 'someday');
   const rec = cs.filter(c => c.type === 'recurring').sort((a, b) => freshness(a) - freshness(b));
   const tasks = cs.filter(c => c.type === 'task').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  const events = cs.filter(c => c.type === 'event' && c.due && c.due >= t).sort((a, b) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || '')));
+  const todos = (S.todos || []).filter(x => x.bucket === id);
   const projs = cs.filter(c => c.type === 'project');
   const people = S.people.filter(p => p.bucket === id);
   const personBucket = id === 'daughter' || id === 'wife';
@@ -1283,6 +1313,8 @@ function renderBucket(id) {
     <div class="row" style="margin-top:12px"><button class="btn" data-a="sheet" data-v="starter">Home maintenance starter set</button></div>`;
   h += `<div class="section-label">Recurring</div><div class="stack">${rec.map(c => bucketRow(c)).join('') || '<div class="empty">None</div>'}</div>`;
   h += `<div class="section-label">Tasks</div><div class="stack">${tasks.map(c => bucketRow(c)).join('') || '<div class="empty">None</div>'}</div>`;
+  if (todos.length) h += `<div class="section-label">To do</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${todos.map(todoRow).join('')}</div>`;
+  if (events.length) h += `<div class="section-label">Events</div><div class="stack">${events.map(c => `<div class="card tap" data-a="open" data-id="${c.id}" role="button" tabindex="0"><div class="body"><div class="title">${esc(c.title)}</div><div class="meta"><span>${fmtDateL(c.due)}${c.time ? ' · ' + fmtTime(c.time) : ''}</span></div></div></div>`).join('')}</div>`;
   if (projs.length) h += `<div class="section-label">Projects</div><div class="stack">${projs.map(projectRow).join('')}</div>`;
   const recent = S.completions.filter(x => x.bucket === id).slice(-5).reverse();
   if (recent.length) h += `<div class="section-label">Recently done</div><div class="stack small">${recent.map(x => `<div class="row between"><span>${esc(x.title)}</span><span class="muted">${fmtDate(x.date)}</span></div>`).join('')}</div>`;
@@ -1345,12 +1377,18 @@ function renderLists() {
 
 /* ============ quick to-dos: single items, no date or bucket ============ */
 const TODO_RE = /^\s*(?:to[\s-]?do)\b[\s:,-]*/i;
+function todayEventsCard() {
+  const ev = cardEvents(today()); if (!ev.length) return '';
+  return `<div class="section-label">Events</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${ev.map(c => `<div class="rv-r" data-a="open" data-id="${c.id}" style="${bStyle(c.bucket)};cursor:pointer"><i class="rv-bar"></i><span class="t">${esc(c.title)}</span>${c.time ? `<span class="w">${fmtTime(c.time)}</span>` : ''}</div>`).join('')}</div>`;
+}
 function todoCard() {
-  const rows = S.todos.map(x => `<div class="check"><input type="checkbox" data-a="tododone" data-id="${x.id}" aria-label="Done: ${esc(x.title)}"><span data-a="todoitem" data-id="${x.id}" style="cursor:pointer">${esc(x.title)}${x.remindDate ? `<br><span class="muted small">${fmtDate(x.remindDate)}${x.remindAt ? ' ' + fmtTime(x.remindAt) : ''}</span>` : ''}</span></div>`).join('');
+  const rows = S.todos.map(todoRow).join('');
   return `<div class="section-label">To do</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${rows}
     <div class="row" style="padding:8px 0;gap:6px"><input class="i" id="todoAdd" placeholder="Add a to-do" style="flex:1" autocomplete="off"><button class="btn" data-a="todoadd">Add</button></div></div>`;
 }
-function addTodo(title) { title = title.trim().slice(0, 200); if (!title) return false; title = title[0].toUpperCase() + title.slice(1); S.todos.push({ id: uid(), title, created: today(), remindDate: null, remindAt: null }); save(); return true; }
+function addTodo(title, bucket) { title = title.trim().slice(0, 200); if (!title) return false; title = title[0].toUpperCase() + title.slice(1); S.todos.push({ id: uid(), title, bucket: bucket || null, created: today(), remindDate: null, remindAt: null }); save(); return true; }
+function todoRow(x) { const meta = [x.bucket ? esc(bucketName(x.bucket)) : '', x.remindDate ? fmtDate(x.remindDate) + (x.remindAt ? ' ' + fmtTime(x.remindAt) : '') : ''].filter(Boolean).join(' · ');
+  return `<div class="check"><input type="checkbox" data-a="tododone" data-id="${x.id}" aria-label="Done: ${esc(x.title)}"><span data-a="todoitem" data-id="${x.id}" style="cursor:pointer">${x.bucket ? `<span style="${bStyle(x.bucket)}"><span class="dot" style="margin-right:6px"></span></span>` : ''}${esc(x.title)}${meta ? `<br><span class="muted small">${meta}</span>` : ''}</span></div>`; }
 function shopTodayCard() {
   const sm = shopSummary(shopOpen());
   return `<div class="section-label">Shopping</div><div class="card tap" data-a="tab" data-v="shop" role="button" tabindex="0"><div class="body"><div class="title">${sm.count ? sm.count + (sm.count === 1 ? ' item' : ' items') + ' on the list' : 'List is empty'}</div><div class="meta">${[sm.store ? `${esc(sm.store)} ${sm.storeCount}` : '', sm.stores > 1 ? `${sm.stores - 1} more ${sm.stores === 2 ? 'store' : 'stores'}` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('<span aria-hidden="true">·</span>')}</div></div><span class="chev" aria-hidden="true">›</span></div>`;
@@ -1753,15 +1791,15 @@ const SHEETS = {
   card(d) {
     const c = S.cards.find(x => x.id === d.id); if (!c) return '<p>Card not found.</p>';
     const steps = c.checklist || [];
-    return `<div class="row between"><h2>${c.type === 'project' ? 'Project' : c.type === 'recurring' ? 'Recurring' + (d.date ? ' · ' + fmtDateL(occDate(c)) : '') : c.type === 'someday' ? 'Someday' : 'Task'}</h2>${c.type !== 'project' && !c.done ? `<button class="btn small primary" data-a="done" data-id="${c.id}">Done</button>` : ''}</div>
+    return `<div class="row between"><h2>${c.type === 'project' ? 'Project' : c.type === 'recurring' ? 'Recurring' + (d.date ? ' · ' + fmtDateL(occDate(c)) : '') : c.type === 'someday' ? 'Someday' : c.type === 'event' ? 'Event' : 'Task'}</h2>${c.type !== 'project' && c.type !== 'event' && !c.done ? `<button class="btn small primary" data-a="done" data-id="${c.id}">Done</button>` : ''}</div>
     <div class="stack" style="margin-top:8px">
       <label class="f">Title<input class="i" id="e_title" value="${esc(c.title)}"></label>
       <div class="grid2"><label class="f">Bucket<select class="i" id="e_bucket">${bucketOpts(c.bucket)}</select></label>
-      <label class="f">Type<select class="i" id="e_type">${[['task', 'Task'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday']].map(([v, l]) => `<option value="${v}" ${v === c.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <label class="f">Type<select class="i" id="e_type">${[['task', 'Task'], ['event', 'Event'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday']].map(([v, l]) => `<option value="${v}" ${v === c.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${c.type === 'recurring' ? `<div class="chips">${DOW.map((n, i) => `<button class="chip ${(recurDays(c) || []).includes(i) ? 'on' : ''}" data-a="eday" data-v="${i}" aria-label="${n}">${n.slice(0, 2)}</button>`).join('')}</div>
         <div class="grid2"><label class="f">Target: every (days)<input class="i num" type="number" min="1" id="e_every" value="${c.recur.every}" ${recurDays(c) ? 'disabled' : ''}></label><label class="f">Actual average<input class="i num" disabled value="${actualAvg(c) ? actualAvg(c) + ' days' : 'Not enough data'}"></label></div>
         <p class="small muted" style="margin:0">Last done ${c.recur.lastDone ? fmtDateL(c.recur.lastDone) : 'never'} · next due ${fmtDateL(recurDue(c))}</p>` : ''}
-      ${c.type === 'task' ? `<div class="grid2"><label class="f">Date<input class="i" type="date" id="e_due" value="${c.due || ''}"></label><div class="grid2"><label class="f">Start<input class="i" type="time" id="e_time" value="${c.time || ''}"></label><label class="f">End<input class="i" type="time" id="e_end" value="${c.end || ''}"></label></div></div>` : ''}
+      ${c.type === 'task' || c.type === 'event' ? `<div class="grid2"><label class="f">Date<input class="i" type="date" id="e_due" value="${c.due || ''}"></label><div class="grid2"><label class="f">Start<input class="i" type="time" id="e_time" value="${c.time || ''}"></label><label class="f">End<input class="i" type="time" id="e_end" value="${c.end || ''}"></label></div></div>` : ''}
       ${c.type !== 'project' && c.type !== 'someday' ? `<label class="f">Nudge<select class="i" id="e_nudge">${nudgeOpts(c.nudge)}</select></label>${remindFields('e', c)}` : ''}
       ${c.type === 'project' ? `<div class="grid2"><label class="f">Remind me on<input class="i" type="date" id="e_rdate" value="${c.remindDate || ''}"></label><label class="f">At<input class="i" type="time" id="e_rtime" value="${c.remindAt || ''}"></label></div>` : ''}
       <div class="grid2"><label class="f">Store<input class="i" id="e_store" value="${esc(c.store)}" placeholder="Home Depot"></label><label class="f">Tags<input class="i" id="e_tags" value="${esc((c.tags || []).join(', '))}" placeholder="watering"></label></div>
@@ -1847,6 +1885,7 @@ const SHEETS = {
     const x = S.todos.find(y => y.id === d.id); if (!x) return '<p>Not found.</p>';
     return `<h2>To do</h2><div class="stack" style="margin-top:8px">
       <input class="i" id="td_title" value="${esc(x.title)}">
+      <label class="f">Bucket<select class="i" id="td_bucket">${bucketOpts(x.bucket)}</select></label>
       <div class="grid2"><label class="f">Remind me on<input class="i" type="date" id="td_date" value="${x.remindDate || ''}"></label><label class="f">At<input class="i" type="time" id="td_time" value="${x.remindAt || ''}"></label></div>
       <div class="row" style="margin-top:6px"><button class="btn primary" data-a="savetodo" data-id="${x.id}" style="flex:1">Save</button><button class="btn danger" data-a="deltodo" data-id="${x.id}">Delete</button></div></div>`;
   },
@@ -1875,11 +1914,12 @@ const SHEETS = {
     <button class="btn danger" data-a="dorestore">Restore and replace</button></div>`;
   }
 };
-const DRAFT_TYPES = [['task', 'Task'], ['todo', 'To do'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday'], ['shop', 'Shopping']];
+const DRAFT_TYPES = [['task', 'Task'], ['event', 'Event'], ['todo', 'To do'], ['recurring', 'Recurring'], ['project', 'Project'], ['someday', 'Someday'], ['shop', 'Shopping']];
 function draftForm(x, i) {
   if (x.type === 'todo') return `<div class="stack" data-draft="${i}">
     <label class="f">Title<input class="i" id="d${i}_title" value="${esc(x.title)}" ${i === 0 ? 'autofocus' : ''}></label>
-    <label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
+    <div class="grid2"><label class="f">Bucket<select class="i" id="d${i}_bucket">${bucketOpts(x.bucket)}</select></label>
+    <label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></div>`;
   if (x.type === 'shop') return `<div class="stack" data-draft="${i}">
     <label class="f">Item<input class="i" id="d${i}_title" value="${esc(x.title)}"></label>
     <div class="grid2"><label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="f">Quantity<input class="i num" id="d${i}_qty" value="${esc(x.qty || '')}" placeholder="Optional"></label></div>
@@ -1895,7 +1935,7 @@ function draftForm(x, i) {
     <div class="grid2"><label class="f">${x.type === 'recurring' ? 'First due' : 'Date'}<input class="i" type="date" id="d${i}_due" value="${x.due || ''}"></label>${x.type === 'recurring' ? `<label class="f">Every (days)<input class="i num" type="number" min="1" id="d${i}_every" value="${x.every || 7}"></label>` : `<label class="f">Time<input class="i" type="time" id="d${i}_time" value="${x.time || ''}"></label>`}</div>
     ${x.type === 'recurring' ? `<div class="chips">${DOW.map((n, wd) => `<button class="chip ${(x.days || []).includes(wd) ? 'on' : ''}" data-a="dday" data-v="${i}:${wd}" aria-label="${n}">${n.slice(0, 2)}</button>`).join('')}</div>` : ''}
     <div class="grid2"><label class="f">Nudge<select class="i" id="d${i}_nudge">${nudgeOpts(x.nudge || (x.due && diffDays(x.due, today()) > 7 ? 'leadup' : 'checkin'))}</select></label><label class="f">Store<input class="i" id="d${i}_store" value="${esc(x.store)}"></label></div>
-    ${x.type === 'task' || x.type === 'recurring' ? remindFields('d' + i, { slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.remindAt || x.time }) : ''}
+    ${x.type === 'task' || x.type === 'event' || x.type === 'recurring' ? remindFields('d' + i, { slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.remindAt || x.time }) : ''}
   </div>`;
 }
 function pinSheet(title, msg, d) {
@@ -1924,9 +1964,10 @@ const val = id => { const el = document.getElementById(id); return el ? el.value
 // the one-screen Add: anything typed into the title ("mow every sunday 9am") fills the fields left empty
 function fillFromTitle(x) {
   if (!x || !x.title) return;
-  if (TODO_RE.test(x.title)) { x.title = x.title.replace(TODO_RE, '').trim(); x.type = 'todo'; return; }
-  if (x.type === 'todo' || x.type === 'project' || x.type === 'someday') return;
-  const pc = parseCapture(x.title), untouched = x.type === 'task' && !x.due && !x.time;
+  if (TODO_RE.test(x.title)) { x.title = x.title.replace(TODO_RE, '').trim(); x.type = 'todo'; }
+  if (x.type === 'todo') { if (!x.bucket) { const pc0 = parseCapture(x.title); if (pc0.bucket) x.bucket = pc0.bucket; } return; }
+  if (x.type === 'project' || x.type === 'someday') return;
+  const raw = x.title, pc = parseCapture(x.title), untouched = x.type === 'task' && !x.due && !x.time;
   if (untouched && (pc.type === 'recurring' || pc.type === 'shop')) x.type = pc.type;
   if (pc.title) x.title = pc.title;
   if (!x.bucket && pc.bucket) x.bucket = pc.bucket;
@@ -1936,7 +1977,9 @@ function fillFromTitle(x) {
   if (x.type === 'recurring') { if (!x.days && pc.days) { x.days = pc.days; x.every = pc.every; } else if (untouched && pc.every) x.every = pc.every; }
   if (x.time && !x.slot) { x.slot = 'time'; x.remindAt = x.time; }
   if (x.type === 'task' && !x.due && !x.time) x.type = 'todo';
+  if (untouched && x.type === 'task' && x.due && EVENT_RE.test(raw) && !/^(buy|call|email|pay|book|order|schedule|pick up|drop off|clean|fix|make|send|text|sign|renew|cancel|return|respond)\b/i.test(raw)) { x.type = 'event'; if (x.slot === 'time' && x.remindAt === x.time) { x.slot = 0; x.remindAt = null; } }
 }
+const EVENT_RE = /\b(night|party|dinner|lunch|brunch|game|recital|concert|wedding|shower|show|practice|class|visit|festival|reunion|appointment|appt|date|trip|meeting|conference|play|movie|church|tournament|meet)\b/i;
 function readDrafts() {
   sheetData.drafts.forEach((x, i) => {
     x.title = val(`d${i}_title`).trim(); x.bucket = document.getElementById(`d${i}_bucket`) ? val(`d${i}_bucket`) : x.bucket; x.type = val(`d${i}_type`) || x.type;
@@ -1991,11 +2034,11 @@ async function act(a, el, ev) {
       if (bad >= 0) { toast('Card ' + (bad + 1) + ' needs a title'); return; }
       let nShop = 0;
       sheetData.drafts.forEach(x => {
-        if (x.type === 'todo') { addTodo(x.title); return; }
+        if (x.type === 'todo') { addTodo(x.title, x.bucket); return; }
         if (x.type === 'shop') { S.shop.push(newShop({ name: x.title, qty: x.qty || '', store: normStore(x.store), gift: !!x.gift, remindDate: x.remindDate || null, remindAt: x.remindDate ? x.remindAt || null : null })); nShop++; return; }
         const c = newCard({ title: x.title, bucket: x.bucket, type: x.type, store: x.store, nudge: x.nudge, slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.slot !== undefined ? x.remindAt : (x.time || null) });
         if (x.type === 'recurring') { const ev = x.every || 7; c.recur = { every: ev, lastDone: !x.days && x.due && x.due > today() ? addDays(x.due, -ev) : null, history: [] }; if (x.days && x.days.length) c.recur.days = x.days; }
-        else if (x.type === 'task') { c.due = x.due; c.time = x.time; }
+        else if (x.type === 'task' || x.type === 'event') { c.due = x.due; c.time = x.time; }
         if (/water/i.test(x.title)) c.tags = ['watering'];
         S.cards.push(c);
       });
@@ -2074,7 +2117,7 @@ async function act(a, el, ev) {
     case 'todoitem': openSheet('todo', { id }); break;
     case 'todoadd': { const inp = document.getElementById('todoAdd'); if (inp && addTodo(inp.value)) { render(); const n = document.getElementById('todoAdd'); if (n) n.focus(); } break; }
     case 'tododone': { const x = S.todos.find(y => y.id === id); if (!x) return; S.todos = S.todos.filter(y => y !== x); S.completions.push({ todoId: x.id, date: today(), title: x.title }); if (S.completions.length > 20000) S.completions.splice(0, S.completions.length - 20000); save(); scheduleNotifications(); setTimeout(render, 250); toast('Done'); break; }
-    case 'savetodo': { const x = S.todos.find(y => y.id === id); if (!x) return; x.title = val('td_title').trim().slice(0, 200) || x.title; x.remindDate = val('td_date') || null; x.remindAt = x.remindDate ? val('td_time') || null : null; save(); scheduleNotifications(); closeSheet(); toast(x.remindDate ? 'Reminder set for ' + fmtDate(x.remindDate) : 'Saved'); break; }
+    case 'savetodo': { const x = S.todos.find(y => y.id === id); if (!x) return; x.title = val('td_title').trim().slice(0, 200) || x.title; x.bucket = val('td_bucket') || null; x.remindDate = val('td_date') || null; x.remindAt = x.remindDate ? val('td_time') || null : null; save(); scheduleNotifications(); closeSheet(); toast(x.remindDate ? 'Reminder set for ' + fmtDate(x.remindDate) : 'Saved'); break; }
     case 'deltodo': if (armedOk(el)) { S.todos = S.todos.filter(y => y.id !== id); save(); scheduleNotifications(); closeSheet(); toast('Deleted'); } break;
     case 'shoppick': shopPick = shopPick === el.dataset.v ? '' : el.dataset.v; render(); break;
     case 'savestore': { const n = val('ns_name').trim().slice(0, 40); if (!n) break; shopPick = normStore(n); closeSheet(); const inp = document.getElementById('shopAdd'); if (inp) inp.focus(); break; }

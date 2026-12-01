@@ -186,6 +186,12 @@ textarea.i{min-height:90px;resize:vertical}
 .lbl.busy{background:var(--surface-2);color:var(--muted)}
 .lbl.done{background:var(--surface-2);color:var(--muted);text-decoration:line-through}
 .lbl.more{background:none;color:var(--muted);padding:0 2px}
+.lbl.span{position:relative;border-radius:0;margin:0 -3px 0 -2px;overflow:visible}
+.lbl.span.s0{border-top-left-radius:3px;border-bottom-left-radius:3px;margin-left:0}
+.lbl.span.s1{border-top-right-radius:3px;border-bottom-right-radius:3px;margin-right:0}
+.lbl.span i{position:absolute;left:3px;top:0;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1;pointer-events:none}
+.lbl.gap{visibility:hidden}
+.lbl.gap::before{content:"\00a0"}
 .agenda-row{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
 .agenda-row .when{width:70px;flex-shrink:0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .agenda-row .sw{width:4px;align-self:stretch;border-radius:2px;background:var(--ev, #3f7fd9);flex-shrink:0}
@@ -403,7 +409,8 @@ function actualAvg(c) {
 // reminder time: one of the three check-ins (slot 0-2), or a set time (slot 'time' with remindAt)
 function remindTime(c) { return c.slot === 'time' && c.remindAt ? c.remindAt : S.settings.checkins[+c.slot || 0]; }
 function remindLabel(c) { return c.slot === 'time' && c.remindAt ? fmtTime(c.remindAt) : ['Morning', 'After work', 'Evening'][+c.slot || 0] + ' check-in'; }
-function cardEvents(d) { return S.cards.filter(c => c.type === 'event' && !c.done && c.due === d).sort((a, b) => (a.time || '').localeCompare(b.time || '')); }
+const evEnd = c => c.endDue && c.endDue > c.due ? c.endDue : c.due;
+function cardEvents(d) { return S.cards.filter(c => c.type === 'event' && !c.done && c.due && c.due <= d && d <= evEnd(c)).sort((a, b) => (a.time || '').localeCompare(b.time || '')); }
 function effectiveDue(c) { return c.type === 'recurring' ? recurDue(c) : c.due; }
 function isSnoozed(c) { return c.snoozeUntil && c.snoozeUntil > today(); }
 function nextStep(c) { return (c.checklist || []).find(x => !x.done); }
@@ -692,7 +699,7 @@ function overview(d, evOn, dueOverride) {
   for (let i = 1; i <= 7; i++) {
     const x = addDays(d, i), dn = parseYmd(x).toLocaleDateString(undefined, { weekday: 'short' });
     evOn(x).filter(e => !e.hidden && !e.marker && !e.busy && evDay(e, false) === x).forEach(e => ahead.push(dn + ': ' + (e.bday ? bdayName(e) : evTime(e) + (e.title || '(No title)'))));
-    S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'event') && c.due === x).forEach(c => ahead.push(dn + ': ' + (c.type === 'event' && c.time ? fmtTime(c.time) + ' ' : '') + c.title));
+    S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'event') && c.due === x).forEach(c => ahead.push(dn + ': ' + (c.type === 'event' && c.time ? fmtTime(c.time) + ' ' : '') + c.title + (c.type === 'event' && evEnd(c) > c.due ? ' (through ' + parseYmd(evEnd(c)).toLocaleDateString(undefined, { weekday: 'short' }) + ')' : '')));
   }
   // Sundays: a nudge to make a backup, or with weekly backups on, to copy one off the phone about once a month
   const mt = meta(), sun = parseYmd(d).getDay() === 0, stale = x => x ? diffDays(d, x) >= 30 : diffDays(d, S.created || d) >= 7;
@@ -724,7 +731,7 @@ async function doSchedule() {
       const ov = overview(d, evOn, (S.settings.pausedUntil && d <= S.settings.pausedUntil) ? [] : null), mat = morning(d);
       if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true }, extra: { review: d } });
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
-      cardEvents(d).filter(c => c.slot === 'time' && c.remindAt).forEach(c => { const at = parseYmd(d); const [h, m] = c.remindAt.split(':').map(Number); at.setHours(h, m, 0, 0); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: c.title, body: c.time ? fmtTime(c.time) : 'Today', schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } }); });
+      cardEvents(d).filter(c => c.due === d && c.slot === 'time' && c.remindAt).forEach(c => { const at = parseYmd(d); const [h, m] = c.remindAt.split(':').map(Number); at.setHours(h, m, 0, 0); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: c.title, body: c.time ? fmtTime(c.time) : 'Today', schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } }); });
       const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.type !== 'event' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
       const byTime = {};
       dayDue.forEach(c => {
@@ -816,6 +823,8 @@ function hestiaItems(from, to) {
     if (c.type === 'recurring') {
       let d = recurDue(c); if (d < today()) d = today(); let first = true, n = 0;
       while (d <= to && n < 60) { if (d >= from && !(S.settings.pausedUntil && d <= S.settings.pausedUntil) && !(c.recur.skip || []).includes(d)) out.push({ id: c.id, title: c.title, date: d, time: null, kind: 'recurring', repeat: !first, bucket: c.bucket }); d = recurNextAfter(c, d); first = false; n++; }
+    } else if (c.type === 'event' && c.due && evEnd(c) > c.due) {
+      for (let d = c.due > from ? c.due : from; d <= to && d <= evEnd(c); d = addDays(d, 1)) out.push({ id: c.id, title: c.title, date: d, time: d === c.due ? c.time : null, kind: 'event', span: true, bucket: c.bucket });
     } else if (c.due && c.due >= from && c.due <= to) out.push({ id: c.id, title: c.title, date: c.due, time: c.time, kind: c.kind === 'birthday' ? 'birthday' : c.type === 'event' ? 'event' : 'task', pinned: c.nudge === 'persistent', bucket: c.bucket });
     else if (c.type !== 'event' && c.due && c.due < today() && from <= today() && today() <= to) out.push({ id: c.id, title: c.title, date: today(), time: c.time, kind: 'task', overdue: true, bucket: c.bucket });
   }
@@ -898,12 +907,30 @@ function renderCalendar() {
   const items = hestiaItems(days[0], days[days.length - 1]);
   const [y, m] = calMonth.split('-').map(Number);
   const title = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-  const cells = days.map(d => {
-    const evs = eventsOn(d), its = items.filter(x => x.date === d);
+  // multi-day events draw as one bar across the days, each in its own lane per week so the bars line up
+  const evRange = e => e.allDay ? [new Date(e.begin).toISOString().slice(0, 10), new Date(e.end - 1).toISOString().slice(0, 10)] : [ymd(new Date(e.begin)), ymd(new Date(e.end - 1))];
+  const spans = (evCache[days[0] + days[days.length - 1]] || []).concat(atlasEvents()).filter(e => !e.marker).map(e => { const [a, z] = evRange(e); return { key: 'e' + e.id, s: a, en: z, title: evTitle(e), cls: e.busy ? 'busy' : '', style: e.busy ? '' : '--ev:' + (hexColor(e.color) || '#3f7fd9') }; }).filter(x => x.en > x.s)
+    .concat(S.cards.filter(c => c.type === 'event' && !c.done && c.due && evEnd(c) > c.due).map(c => { const bc = bucketColor(c.bucket); return { key: 'c' + c.id, s: c.due, en: evEnd(c), title: c.title, cls: 'task', style: `--b:${bc.fill};--on:${bc.on}` }; }))
+    .filter(x => x.s <= days[days.length - 1] && x.en >= days[0]);
+  const spanKeys = new Set(spans.map(x => x.key)), lanes = [];
+  for (let w = 0; w < days.length / 7; w++) {
+    const ws = days[w * 7], we = days[w * 7 + 6], ends = [];
+    lanes[w] = spans.filter(x => x.s <= we && x.en >= ws).sort((a, b) => a.s.localeCompare(b.s) || b.en.localeCompare(a.en)).map(x => { let l = ends.findIndex(e => e < (x.s > ws ? x.s : ws)); if (l < 0) l = ends.length; ends[l] = x.en; return { ...x, lane: l }; });
+  }
+  const cells = days.map((d, di) => {
+    const w = Math.floor(di / 7), wk = lanes[w], nl = wk.reduce((a, x) => Math.max(a, x.lane + 1), 0), we = days[w * 7 + 6];
+    const spanBars = [];
+    for (let l = 0; l < nl; l++) {
+      const x = wk.find(y => y.lane === l && y.s <= d && d <= y.en);
+      if (!x) { spanBars.push('<span class="lbl gap"></span>'); continue; }
+      const first = d === x.s || di % 7 === 0, n = diffDays(x.en < we ? x.en : we, d) + 1;
+      spanBars.push(`<span class="lbl span ${x.cls} ${d === x.s ? 's0' : ''} ${d === x.en ? 's1' : ''}" style="${x.style}">&nbsp;${first ? `<i style="width:calc(${n * 100}% - 6px)">${esc(x.title)}</i>` : ''}</span>`);
+    }
+    const evs = eventsOn(d).filter(e => !spanKeys.has('e' + e.id)), its = items.filter(x => x.date === d && !x.span);
     const labels = evs.map(e => `<span class="lbl ${e.busy ? 'busy' : ''}" style="${e.busy ? '' : '--ev:' + (hexColor(e.color) || '#3f7fd9')}">${esc(evTitle(e))}</span>`)
       .concat(its.map(x => { const bc = bucketColor(x.bucket); return `<span class="lbl task" style="--b:${bc.fill};--on:${bc.on}">${esc(x.title)}</span>`; }))
       .concat(d <= t ? doneOn(d).map(x => `<span class="lbl done">${esc(x.title)}</span>`) : []);
-    const shown = labels.slice(0, 3), extra = labels.length - shown.length;
+    const room = Math.max(0, 3 - spanBars.length), shown = spanBars.concat(labels.slice(0, room)), extra = labels.length - Math.min(labels.length, room);
     const mks = markersOn(d), tint = mks.find(m => m.kind === 'tint'), bars = mks.filter(m => m.kind === 'bar');
     return `<button class="day ${d.slice(0, 7) !== calMonth ? 'out' : ''} ${d === t ? 'today' : ''} ${d === sel ? 'sel' : ''}" data-a="calday" data-v="${d}" ${tint && d !== sel ? `style="background:color-mix(in srgb,${tint.color} 16%,transparent)"` : ''}><span class="dn">${parseYmd(d).getDate()}</span>${bars.length ? `<span class="mk">${bars.map(m => `<i style="background:${m.color}"></i>`).join('')}</span>` : ''}${shown.join('')}${extra > 0 ? `<span class="lbl more">+${extra}</span>` : ''}</button>`;
   }).join('');
@@ -1163,9 +1190,9 @@ function renderReview() {
   const evColor = e => '--b:' + (hexColor(e.color) || '#3f7fd9');
   // one day's events: phone calendars plus Hestia events, birthdays and holidays first
   const dayEvents = (d, first) => {
-    const cal = evOn(d).filter(e => !e.hidden && !e.marker && (first ? !e.bday && !e.holiday : !e.busy && evDay(e, false) === d))
+    const cal = evOn(d).filter(e => !e.hidden && !e.marker && (first ? !e.bday && !e.holiday : !e.busy && (evDay(e, false) === d || e.allDay)))
       .map(e => ({ sort: e.bday || e.holiday ? '00' : e.allDay ? '01' : '1' + pad(new Date(e.begin).getHours()) + pad(new Date(e.begin).getMinutes()), style: e.busy ? '--b:var(--muted)' : evColor(e), title: e.bday ? bdayName(e) : e.busy ? 'Busy' : (e.title || '(No title)'), when: e.allDay ? '' : fmtTime(hm(e.begin)) + (e.busy ? '–' + fmtTime(hm(e.end)) : '') }));
-    const own = cardEvents(d).map(c => ({ sort: c.time ? '1' + c.time.replace(':', '') : '01', style: bStyle(c.bucket), title: c.title, when: c.time ? fmtTime(c.time) : '', act: `data-a="open" data-id="${c.id}"` }));
+    const own = cardEvents(d).map(c => ({ sort: c.time && d === c.due ? '1' + c.time.replace(':', '') : '01', style: bStyle(c.bucket), title: c.title, when: evSpanText(c, d), act: `data-a="open" data-id="${c.id}"` }));
     return cal.concat(own).sort((x, y) => x.sort.localeCompare(y.sort));
   };
   const evRow = e => `<div class="rv-r" ${e.act || ''} style="${e.style}${e.act ? ';cursor:pointer' : ''}"><i class="rv-bar"></i><span class="t">${esc(e.title)}</span>${e.when ? `<span class="w">${e.when}</span>` : ''}</div>`;
@@ -1300,7 +1327,7 @@ function renderBucket(id) {
   const cs = S.cards.filter(c => c.bucket === id && !c.done && c.type !== 'someday');
   const rec = cs.filter(c => c.type === 'recurring').sort((a, b) => freshness(a) - freshness(b));
   const tasks = cs.filter(c => c.type === 'task').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-  const events = cs.filter(c => c.type === 'event' && c.due && c.due >= t).sort((a, b) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || '')));
+  const events = cs.filter(c => c.type === 'event' && c.due && evEnd(c) >= t).sort((a, b) => (a.due + (a.time || '')).localeCompare(b.due + (b.time || '')));
   const todos = (S.todos || []).filter(x => x.bucket === id);
   const projs = cs.filter(c => c.type === 'project');
   const people = S.people.filter(p => p.bucket === id);
@@ -1315,7 +1342,7 @@ function renderBucket(id) {
   h += `<div class="section-label">Recurring</div><div class="stack">${rec.map(c => bucketRow(c)).join('') || '<div class="empty">None</div>'}</div>`;
   h += `<div class="section-label">Tasks</div><div class="stack">${tasks.map(c => bucketRow(c)).join('') || '<div class="empty">None</div>'}</div>`;
   if (todos.length) h += `<div class="section-label">To do</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${todos.map(todoRow).join('')}</div>`;
-  if (events.length) h += `<div class="section-label">Events</div><div class="stack">${events.map(c => `<div class="card tap" data-a="open" data-id="${c.id}" role="button" tabindex="0"><div class="body"><div class="title">${esc(c.title)}</div><div class="meta"><span>${fmtDateL(c.due)}${c.time ? ' · ' + fmtTime(c.time) : ''}</span></div></div></div>`).join('')}</div>`;
+  if (events.length) h += `<div class="section-label">Events</div><div class="stack">${events.map(c => `<div class="card tap" data-a="open" data-id="${c.id}" role="button" tabindex="0"><div class="body"><div class="title">${esc(c.title)}</div><div class="meta"><span>${fmtDateL(c.due)}${evEnd(c) > c.due ? ' – ' + fmtDateL(evEnd(c)) : ''}${c.time ? ' · ' + fmtTime(c.time) : ''}</span></div></div></div>`).join('')}</div>`;
   if (projs.length) h += `<div class="section-label">Projects</div><div class="stack">${projs.map(projectRow).join('')}</div>`;
   const recent = S.completions.filter(x => x.bucket === id).slice(-5).reverse();
   if (recent.length) h += `<div class="section-label">Recently done</div><div class="stack small">${recent.map(x => `<div class="row between"><span>${esc(x.title)}</span><span class="muted">${fmtDate(x.date)}</span></div>`).join('')}</div>`;
@@ -1378,9 +1405,13 @@ function renderLists() {
 
 /* ============ quick to-dos: single items, no date or bucket ============ */
 const TODO_RE = /^\s*(?:to[\s-]?do)\b[\s:,-]*/i;
+function evSpanText(c, d) {
+  if (evEnd(c) === c.due) return c.time ? fmtTime(c.time) : '';
+  return d === evEnd(c) ? 'Last day' : 'Through ' + parseYmd(evEnd(c)).toLocaleDateString(undefined, diffDays(evEnd(c), d) < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+}
 function todayEventsCard() {
   const ev = cardEvents(today()); if (!ev.length) return '';
-  return `<div class="section-label">Events</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${ev.map(c => `<div class="rv-r" data-a="open" data-id="${c.id}" style="${bStyle(c.bucket)};cursor:pointer"><i class="rv-bar"></i><span class="t">${esc(c.title)}</span>${c.time ? `<span class="w">${fmtTime(c.time)}</span>` : ''}</div>`).join('')}</div>`;
+  return `<div class="section-label">Events</div><div class="card" style="flex-direction:column;align-items:stretch;gap:0;padding-top:2px;padding-bottom:2px">${ev.map(c => `<div class="rv-r" data-a="open" data-id="${c.id}" style="${bStyle(c.bucket)};cursor:pointer"><i class="rv-bar"></i><span class="t">${esc(c.title)}</span>${evSpanText(c, today()) ? `<span class="w">${evSpanText(c, today())}</span>` : ''}</div>`).join('')}</div>`;
 }
 function todoCard() {
   const rows = S.todos.map(todoRow).join('');
@@ -1802,7 +1833,8 @@ const SHEETS = {
       ${c.type === 'recurring' ? `<div class="chips">${DOW.map((n, i) => `<button class="chip ${(recurDays(c) || []).includes(i) ? 'on' : ''}" data-a="eday" data-v="${i}" aria-label="${n}">${n.slice(0, 2)}</button>`).join('')}</div>
         <div class="grid2"><label class="f">Target: every (days)<input class="i num" type="number" min="1" id="e_every" value="${c.recur.every}" ${recurDays(c) ? 'disabled' : ''}></label><label class="f">Actual average<input class="i num" disabled value="${actualAvg(c) ? actualAvg(c) + ' days' : 'Not enough data'}"></label></div>
         <p class="small muted" style="margin:0">Last done ${c.recur.lastDone ? fmtDateL(c.recur.lastDone) : 'never'} · next due ${fmtDateL(recurDue(c))}</p>` : ''}
-      ${c.type === 'task' || c.type === 'event' ? `<div class="grid2"><label class="f">Date<input class="i" type="date" id="e_due" value="${c.due || ''}"></label><div class="grid2"><label class="f">Start<input class="i" type="time" id="e_time" value="${c.time || ''}"></label><label class="f">End<input class="i" type="time" id="e_end" value="${c.end || ''}"></label></div></div>` : ''}
+      ${c.type === 'task' || c.type === 'event' ? `<div class="grid2"><label class="f">${c.type === 'event' ? 'Start date' : 'Date'}<input class="i" type="date" id="e_due" value="${c.due || ''}"></label><div class="grid2"><label class="f">Start<input class="i" type="time" id="e_time" value="${c.time || ''}"></label><label class="f">End<input class="i" type="time" id="e_end" value="${c.end || ''}"></label></div></div>` : ''}
+      ${c.type === 'event' ? `<div class="grid2"><label class="f">End date<input class="i" type="date" id="e_enddue" value="${c.endDue || ''}"></label><div></div></div>` : ''}
       ${c.type !== 'project' && c.type !== 'someday' ? `<label class="f">Nudge<select class="i" id="e_nudge">${nudgeOpts(c.nudge)}</select></label>${remindFields('e', c)}` : ''}
       ${c.type === 'project' ? `<div class="grid2"><label class="f">Remind me on<input class="i" type="date" id="e_rdate" value="${c.remindDate || ''}"></label><label class="f">At<input class="i" type="time" id="e_rtime" value="${c.remindAt || ''}"></label></div>` : ''}
       <div class="grid2"><label class="f">Store<input class="i" id="e_store" value="${esc(c.store)}"></label><label class="f">Tags<input class="i" id="e_tags" value="${esc((c.tags || []).join(', '))}"></label></div>
@@ -1935,7 +1967,8 @@ function draftForm(x, i) {
     <label class="f">Title<input class="i" id="d${i}_title" value="${esc(x.title)}" ${i === 0 && x.fresh ? 'autofocus' : ''}></label>
     <div class="grid2"><label class="f">Bucket<select class="i" id="d${i}_bucket">${bucketOpts(x.bucket)}</select></label>
     <label class="f">Type<select class="i" id="d${i}_type">${DRAFT_TYPES.map(([v, l]) => `<option value="${v}" ${v === x.type ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-    <div class="grid2"><label class="f">${x.type === 'recurring' ? 'First due' : 'Date'}<input class="i" type="date" id="d${i}_due" value="${x.due || ''}"></label>${x.type === 'recurring' ? `<label class="f">Every (days)<input class="i num" type="number" min="1" id="d${i}_every" value="${x.every || 7}"></label>` : `<label class="f">Time<input class="i" type="time" id="d${i}_time" value="${x.time || ''}"></label>`}</div>
+    ${x.type === 'event' ? `<div class="grid2"><label class="f">Start<input class="i" type="date" id="d${i}_due" value="${x.due || ''}"></label><label class="f">End<input class="i" type="date" id="d${i}_enddue" value="${x.endDue || ''}"></label></div>` : ''}
+    <div class="grid2">${x.type === 'event' ? '' : `<label class="f">${x.type === 'recurring' ? 'First due' : 'Date'}<input class="i" type="date" id="d${i}_due" value="${x.due || ''}"></label>`}${x.type === 'recurring' ? `<label class="f">Every (days)<input class="i num" type="number" min="1" id="d${i}_every" value="${x.every || 7}"></label>` : `<label class="f">Time<input class="i" type="time" id="d${i}_time" value="${x.time || ''}"></label>`}</div>
     ${x.type === 'recurring' ? `<div class="chips">${DOW.map((n, wd) => `<button class="chip ${(x.days || []).includes(wd) ? 'on' : ''}" data-a="dday" data-v="${i}:${wd}" aria-label="${n}">${n.slice(0, 2)}</button>`).join('')}</div>` : ''}
     <div class="grid2"><label class="f">Nudge<select class="i" id="d${i}_nudge">${nudgeOpts(x.nudge || (x.due && diffDays(x.due, today()) > 7 ? 'leadup' : 'checkin'))}</select></label><label class="f">Store<input class="i" id="d${i}_store" value="${esc(x.store)}"></label></div>
     ${x.type === 'task' || x.type === 'event' || x.type === 'recurring' ? remindFields('d' + i, { slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.remindAt || x.time }) : ''}
@@ -1970,7 +2003,8 @@ function fillFromTitle(x) {
   if (TODO_RE.test(x.title)) { x.title = x.title.replace(TODO_RE, '').trim(); x.type = 'todo'; }
   if (x.type === 'todo') { if (!x.bucket) { const pc0 = parseCapture(x.title); if (pc0.bucket) x.bucket = pc0.bucket; } return; }
   if (x.type === 'project' || x.type === 'someday') return;
-  const raw = x.title, pc = parseCapture(x.title), untouched = x.type === 'task' && !x.due && !x.time;
+  const raw = x.title, rg = parseRange(x.title), pc = rg ? rg.pc : parseCapture(x.title), untouched = x.type === 'task' && !x.due && !x.time;
+  if (rg && (untouched || x.type === 'event') && !x.endDue) { x.type = 'event'; x.endDue = rg.end; }
   if (untouched && (pc.type === 'recurring' || pc.type === 'shop')) x.type = pc.type;
   if (pc.title) x.title = pc.title;
   if (!x.bucket && pc.bucket) x.bucket = pc.bucket;
@@ -1982,21 +2016,32 @@ function fillFromTitle(x) {
   if (x.type === 'task' && !x.due && !x.time) x.type = 'todo';
   if (untouched && x.type === 'task' && x.due && EVENT_RE.test(raw) && !/^(buy|call|email|pay|book|order|schedule|pick up|drop off|clean|fix|make|send|text|sign|renew|cancel|return|respond)\b/i.test(raw)) { x.type = 'event'; if (x.slot === 'time' && x.remindAt === x.time) { x.slot = 0; x.remindAt = null; } }
 }
+// "off work dec 21-24", "vacation dec 21 to jan 2", "cabin friday to sunday": a start date and an end date
+const RANGE_RE = /^(.*?\S)\s*(?:-|–|\bto\b|\bthrough\b|\bthru\b|\buntil\b)\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|\d{1,2}(?:st|nd|rd|th)?(?!\s*(?:am|pm|:|\d)))\S*.*)$/i;
+function parseRange(text) {
+  const m = RANGE_RE.exec(text || ''); if (!m) return null;
+  const pc = parseCapture(m[1]); if (!pc.due) return null;
+  let end = null; const n = /^(\d{1,2})(?:st|nd|rd|th)?\b(.*)$/.exec(m[2].trim());
+  if (n && !/^\s*\//.test(n[2]) && !/[a-z]/i.test(n[2].replace(/^\W+/, '').slice(0, 1))) { const [y, mo, d] = pc.due.split('-').map(Number); let e = new Date(y, mo - 1, +n[1]); if (+n[1] < d) e = new Date(y, mo, +n[1]); end = ymd(e); }
+  else { end = parseCapture(m[2]).due; if (end && end < pc.due) { while (end < pc.due) end = addDays(end, 7); } }
+  if (!end || end <= pc.due || diffDays(end, pc.due) > 60) return null;
+  return { pc, end };
+}
 const EVENT_RE = /\b(night|party|dinner|lunch|brunch|game|recital|concert|wedding|shower|show|practice|class|visit|festival|reunion|appointment|appt|date|trip|meeting|conference|play|movie|church|tournament|meet)\b/i;
 // the Add screen fills its fields while you type; anything you set by hand stays put
-const LIVE_KEYS = { type: 'type', bucket: 'bucket', due: 'due', time: 'time', store: 'store', every: 'every', nudge: 'nudge', slot: 'slot', remind: 'slot', qty: 'qty', rdate: 'rdate', rtime: 'rdate', gift: 'gift' };
+const LIVE_KEYS = { type: 'type', bucket: 'bucket', due: 'due', enddue: 'enddue', time: 'time', store: 'store', every: 'every', nudge: 'nudge', slot: 'slot', remind: 'slot', qty: 'qty', rdate: 'rdate', rtime: 'rdate', gift: 'gift' };
 let liveTimer = null;
 function liveFill() {
   const inp = document.getElementById('d0_title'); if (!inp || sheet !== 'capture' || !sheetData.drafts) return;
   readDrafts();
   const d = sheetData, tch = d.touched || {}, cur = d.drafts[0], raw = inp.value;
-  const x = { title: raw, type: tch.type ? cur.type : 'task', bucket: tch.bucket ? cur.bucket : null, due: tch.due ? cur.due : (d.date || null), time: tch.time ? cur.time : null, store: tch.store ? cur.store : '', questions: [],
+  const x = { title: raw, type: tch.type ? cur.type : 'task', bucket: tch.bucket ? cur.bucket : null, due: tch.due ? cur.due : (d.date || null), endDue: tch.enddue ? cur.endDue : null, time: tch.time ? cur.time : null, store: tch.store ? cur.store : '', questions: [],
     days: tch.days ? cur.days : null, every: tch.every || tch.days ? cur.every : undefined, nudge: tch.nudge ? cur.nudge : undefined, qty: tch.qty ? cur.qty : '', gift: tch.gift ? cur.gift : false,
     remindDate: tch.rdate ? cur.remindDate : null, remindAt: tch.slot || tch.rdate ? cur.remindAt : undefined, slot: tch.slot ? cur.slot : undefined };
   if (raw.trim()) fillFromTitle(x);
   if (x.type === 'todo' && !tch.type && !TODO_RE.test(raw)) x.type = 'task'; // only becomes a to-do on Save, so the form doesn't flip while you type
   x.title = raw; x.fresh = false;
-  const sig = o => JSON.stringify([o.type, o.bucket || '', o.due || '', o.time || '', o.store || '', o.days || null, o.every || null, o.qty || '', o.slot === undefined ? null : o.slot, o.remindAt || null]);
+  const sig = o => JSON.stringify([o.type, o.bucket || '', o.due || '', o.endDue || '', o.time || '', o.store || '', o.days || null, o.every || null, o.qty || '', o.slot === undefined ? null : o.slot, o.remindAt || null]);
   if (sig(x) === sig(cur)) return;
   d.drafts[0] = x;
   const pos = inp.selectionStart; renderSheet();
@@ -2008,6 +2053,7 @@ function readDrafts() {
     if (document.getElementById(`d${i}_qty`)) { x.qty = val(`d${i}_qty`).trim(); x.gift = document.getElementById(`d${i}_gift`).checked; x.store = val(`d${i}_store`).trim(); x.remindDate = val(`d${i}_rdate`) || null; x.remindAt = x.remindDate ? (val(`d${i}_rtime`) || null) : null; return; }
     if (x.type === 'todo' || !document.getElementById(`d${i}_nudge`)) return;
     x.due = val(`d${i}_due`) || null;
+    if (document.getElementById(`d${i}_enddue`)) x.endDue = val(`d${i}_enddue`) || null;
     if (document.getElementById(`d${i}_every`)) x.every = parseInt(val(`d${i}_every`)) || 7;
     if (x.type === 'recurring') { const dd = [...document.querySelectorAll(`[data-a="dday"][data-v^="${i}:"].on`)].map(b => +b.dataset.v.split(':')[1]); x.days = dd.length ? dd : null; if (dd.length) x.every = Math.max(1, Math.round(7 / dd.length)); }
     if (document.getElementById(`d${i}_time`)) x.time = val(`d${i}_time`) || null;
@@ -2060,7 +2106,7 @@ async function act(a, el, ev) {
         if (x.type === 'shop') { S.shop.push(newShop({ name: x.title, qty: x.qty || '', store: normStore(x.store), gift: !!x.gift, remindDate: x.remindDate || null, remindAt: x.remindDate ? x.remindAt || null : null })); nShop++; return; }
         const c = newCard({ title: x.title, bucket: x.bucket, type: x.type, store: x.store, nudge: x.nudge, slot: x.slot !== undefined ? x.slot : (x.time ? 'time' : 0), remindAt: x.slot !== undefined ? x.remindAt : (x.time || null) });
         if (x.type === 'recurring') { const ev = x.every || 7; c.recur = { every: ev, lastDone: !x.days && x.due && x.due > today() ? addDays(x.due, -ev) : null, history: [] }; if (x.days && x.days.length) c.recur.days = x.days; }
-        else if (x.type === 'task' || x.type === 'event') { c.due = x.due; c.time = x.time; }
+        else if (x.type === 'task' || x.type === 'event') { c.due = x.due; c.time = x.time; if (x.type === 'event' && x.endDue && x.due && x.endDue > x.due) c.endDue = x.endDue; }
         if (/water/i.test(x.title)) c.tags = ['watering'];
         S.cards.push(c);
       });
@@ -2085,6 +2131,7 @@ async function act(a, el, ev) {
       if (nt !== card.type) { if (nt === 'recurring' && !card.recur) card.recur = card.due ? { every: 7, days: [parseYmd(card.due).getDay()], lastDone: addDays(card.due, -1), history: [] } : { every: 7, lastDone: null, history: [] }; card.type = nt; }
       if (card.type === 'recurring' && document.getElementById('e_every')) { card.recur.every = Math.max(1, parseInt(val('e_every')) || card.recur.every);
         const days = [...document.querySelectorAll('[data-a="eday"].on')].map(b => +b.dataset.v); card.recur.days = days; if (days.length) card.recur.every = Math.max(1, Math.round(7 / days.length)); }
+      if (document.getElementById('e_enddue')) { const en = val('e_enddue'); card.endDue = en && en > (val('e_due') || '') ? en : null; }
       if (document.getElementById('e_due')) { card.due = val('e_due') || null; card.time = val('e_time') || null; card.end = card.time && val('e_end') > card.time ? val('e_end') : null; }
       if (document.getElementById('e_nudge')) { card.nudge = val('e_nudge'); readRemind('e', card); }
       if (document.getElementById('e_rdate')) { card.remindDate = val('e_rdate') || null; card.remindAt = val('e_rtime') || (card.remindDate ? '09:00' : null); }

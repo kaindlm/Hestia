@@ -343,7 +343,7 @@ public class HestiaWidget extends AppWidgetProvider {
             long n = 0;
             for (Item it : rowsList) {
                 RemoteViews row = row(ctx, it, today, dark, fg, muted);
-                row.setOnClickFillInIntent(R.id.r_done, new Intent().putExtra("done", it.id));
+                if (!"event".equals(it.kind) && !"birthday".equals(it.kind)) row.setOnClickFillInIntent(R.id.r_done, new Intent().putExtra("done", it.id));
                 row.setOnClickFillInIntent(R.id.r_text, new Intent().putExtra("open", target(it)));
                 b.addItem(n++, row);
             }
@@ -360,7 +360,7 @@ public class HestiaWidget extends AppWidgetProvider {
             for (Item it : rowsList) {
                 if (shown >= rows) break;
                 RemoteViews row = row(ctx, it, today, dark, fg, muted);
-                row.setOnClickPendingIntent(R.id.r_done, doneIntent(ctx, it.id));
+                if (!"event".equals(it.kind) && !"birthday".equals(it.kind)) row.setOnClickPendingIntent(R.id.r_done, doneIntent(ctx, it.id));
                 row.setOnClickPendingIntent(R.id.r_text, openApp(ctx, target(it), 100 + shown));
                 rv.addView(R.id.w_list, row);
                 shown++;
@@ -378,7 +378,8 @@ public class HestiaWidget extends AppWidgetProvider {
         row.setTextColor(R.id.r_title, fg);
         row.setTextViewText(R.id.r_meta, "todo".equals(it.kind) ? "To do" : meta(it, today));
         row.setTextColor(R.id.r_meta, it.overdue ? (dark ? 0xFFF5A623 : 0xFFA96404) : muted);
-        if ("event".equals(it.kind)) row.setViewVisibility(R.id.r_done, View.INVISIBLE); // events are just to know about, nothing to check off
+        // same as the app: tasks get a ring to check off, events a solid bar
+        row.setTextViewText(R.id.r_done, "event".equals(it.kind) || "birthday".equals(it.kind) ? "\u258C" : "\u25EF");
         row.setTextColor(R.id.r_done, it.pinned ? (dark ? 0xFFFE8A8A : 0xFFBA0517) : (dark ? it.colorDark : it.color));
         return row;
     }

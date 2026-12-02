@@ -187,11 +187,15 @@ textarea.i{min-height:90px;resize:vertical}
 .achips .chip.open{box-shadow:0 0 0 1px var(--accent)}
 .opts{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
 .opts .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
-.lbl.task{background:none!important;color:var(--fg)!important;box-shadow:inset 0 0 0 1px var(--b);padding-left:2px}
+.lbl.task{background:color-mix(in srgb,var(--b) 13%,transparent)!important;color:var(--fg)!important;padding-left:2px}
 .lbl.task::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--b);margin-right:2px;vertical-align:-1px}
 .lbl.hev{background:var(--b);color:var(--on,#fff)}
 .lbl.done::before{display:none}
 /* calendar */
+.cal.fill{height:calc(100dvh - 196px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));min-height:420px;grid-template-rows:auto repeat(var(--wk,5),minmax(0,1fr))}
+.cal.fill .day{min-height:0;overflow:hidden;padding:3px 1px}
+.cal.fill .lbl{font-size:10.5px;line-height:13px;padding:1px 2px;flex-shrink:0}
+.cal.fill .lbl.task::before{width:5px;height:5px;border-width:1.5px;margin-right:2px}
 .cal-head{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
 .cal-head h2{margin:0;font-size:17px}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface);box-shadow:var(--shadow);margin-top:8px}
@@ -296,7 +300,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.02.1';
+const APP_VERSION = '2026.12.02.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -975,6 +979,15 @@ function eventsOnAll(day) {
 const evTitle = e => e.busy ? 'Busy' : (e.title || '(No title)');
 const hexColor = n => n == null ? null : '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
 const doneOn = d => S.completions.filter(x => x.date === d); // history: what got done each day
+// each day shows as many labels as its stretched cell holds, then "+N"
+function fitCal() {
+  document.querySelectorAll('.cal.fill .day').forEach(day => {
+    const ls = [...day.querySelectorAll('.lbl:not(.span):not(.gap)')]; let n = 0;
+    while (ls.length && day.scrollHeight > day.clientHeight + 1) { ls.pop().remove(); n++;
+      let m = day.querySelector('.lbl.more'); if (!m) { m = document.createElement('span'); m.className = 'lbl more'; day.appendChild(m); } m.textContent = '+' + n; }
+  });
+}
+window.addEventListener('resize', () => { if (S && tab === 'calendar' && !view) render(); });
 function renderCalendar() {
   if (view && view.startsWith('day:')) return renderDay(view.slice(4));
   const days = monthGrid(calMonth), t = today(), sel = calSel || t;
@@ -1004,7 +1017,7 @@ function renderCalendar() {
     const labels = evs.map(e => `<span class="lbl ${e.busy ? 'busy' : ''}" style="${e.busy ? '' : '--ev:' + (hexColor(e.color) || '#3f7fd9')}">${esc(evTitle(e))}</span>`)
       .concat(its.map(x => { const bc = bucketColor(x.bucket); return `<span class="lbl ${x.kind === 'event' || x.kind === 'birthday' ? 'hev' : 'task'}" style="--b:${bc.fill};--on:${bc.on}">${esc(x.title)}</span>`; }))
       .concat(d <= t ? doneOn(d).map(x => `<span class="lbl done">${esc(x.title)}</span>`) : []);
-    const room = Math.max(0, 3 - spanBars.length), shown = spanBars.concat(labels.slice(0, room)), extra = labels.length - Math.min(labels.length, room);
+    const shown = spanBars.concat(labels), extra = 0; // fitCal() trims what doesn't fit and adds +N
     const mks = markersOn(d), tint = mks.find(m => m.kind === 'tint'), bars = mks.filter(m => m.kind === 'bar');
     return `<button class="day ${d.slice(0, 7) !== calMonth ? 'out' : ''} ${d === t ? 'today' : ''} ${d === sel ? 'sel' : ''}" data-a="calday" data-v="${d}" ${tint && d !== sel ? `style="background:color-mix(in srgb,${tint.color} 16%,transparent)"` : ''}><span class="dn">${parseYmd(d).getDate()}</span>${bars.length ? `<span class="mk">${bars.map(m => `<i style="background:${m.color}"></i>`).join('')}</span>` : ''}${shown.join('')}${extra > 0 ? `<span class="lbl more">+${extra}</span>` : ''}</button>`;
   }).join('');
@@ -1016,7 +1029,7 @@ function renderCalendar() {
   return `<header class="top wrap"><div class="row between"><h1>Calendar</h1><button class="btn small" data-a="caltoday">Today</button></div></header><main class="wrap">
     ${nativeNote}
     <div class="cal-head"><button class="btn small ghost" data-a="calmonth" data-v="-1" aria-label="Previous month">‹</button><h2>${title}</h2><button class="btn small ghost" data-a="calmonth" data-v="1" aria-label="Next month">›</button></div>
-    <div class="cal">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<div class="dow">${d}</div>`).join('')}${cells}</div>
+    <div class="cal fill" style="--wk:${days.length / 7}">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<div class="dow">${d}</div>`).join('')}${cells}</div>
   </main>`;
 }
 /* ============ day view: hour timeline like Google Calendar ============ */
@@ -1214,6 +1227,7 @@ function render() {
   <button class="fab" data-a="capture" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <nav class="bottom"><div class="in">${[['today', 'Today'], ['calendar', 'Calendar'], ['buckets', 'Buckets'], ['money', 'Money']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${ICONS[k]}${l}</button>`).join('')}</div></nav>`;
   if (keepScroll !== null) { const nw = $('.tl-wrap'); if (nw) nw.scrollTop = keepScroll; }
+  if (tab === 'calendar') fitCal();
   renderSheet();
 }
 

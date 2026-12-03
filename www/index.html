@@ -186,6 +186,8 @@ textarea.i{min-height:90px;resize:vertical}
 .achips .chip.set{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));color:var(--accent-strong);font-weight:600}
 .achips .chip.open{box-shadow:0 0 0 1px var(--accent)}
 .opts{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);display:flex;flex-direction:column;gap:8px}
+.opts .tgrid{display:grid;grid-template-columns:repeat(6,1fr)}
+.opts .tgrid .chip{padding:6px 0;text-align:center}
 .opts .chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .lbl.task{background:color-mix(in srgb,var(--b) 13%,transparent)!important;color:var(--fg)!important;padding-left:2px}
 .lbl.task::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--b);margin-right:2px;vertical-align:-1px}
@@ -300,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.03.1';
+const APP_VERSION = '2026.12.03.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1231,6 +1233,8 @@ function render() {
   <nav class="bottom"><div class="in">${[['today', 'Today'], ['calendar', 'Calendar'], ['buckets', 'Buckets'], ['money', 'Money']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${ICONS[k]}${l}</button>`).join('')}</div></nav>`;
   if (keepScroll !== null) { const nw = $('.tl-wrap'); if (nw) nw.scrollTop = keepScroll; }
   if (tab === 'calendar') fitCal();
+  const ae = document.activeElement, ov = $('#overlay');
+  if (sheet && ov && ov.dataset.sheet === sheet && ae && ov.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return; // don't redraw a sheet someone is typing in
   renderSheet();
 }
 
@@ -1866,7 +1870,8 @@ function openSheet(name, data = {}) { { const tt = $('#toast'); if (tt) tt.hidde
 function closeSheet() { if (S && S.markers.some(m => m.draft)) { S.markers = S.markers.filter(m => !m.draft); save(); } sheet = null; sheetData = {}; stopTimerTick(); $('#overlay').innerHTML = ''; render(); }
 function renderSheet() {
   const o = $('#overlay');
-  if (!sheet) { o.innerHTML = ''; return; }
+  if (!sheet) { o.innerHTML = ''; o.dataset.sheet = ''; return; }
+  o.dataset.sheet = sheet;
   const fn = SHEETS[sheet]; if (!fn) return;
   o.innerHTML = `<div class="scrim" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-top wrap"><button class="btn small ghost" data-a="close" aria-label="Back">‹ Back</button><div class="grab"></div><span></span></div><div class="wrap">${fn(sheetData)}</div></div>`;
   const f = o.querySelector('[autofocus]'); if (f) setTimeout(() => { f.focus(); if (f.id === 'a_title') { const n = f.value.length; try { f.setSelectionRange(n, n); } catch (e) {} } }, 30);
@@ -1974,7 +1979,16 @@ function addRest(a) {
     if (!ev && !g.repeat) opts.push(['', 'No date'], ['someday', 'Someday']);
     h += `<div class="opts"><div class="chips">${opts.map(([v, l]) => pick('date', v, l, (g.date || '') === v)).join('')}</div><input class="i" type="date" id="a_date" aria-label="Pick a date" value="${g.date && g.date !== 'someday' ? g.date : ''}"></div>`;
   }
-  if (!g.shop && op === 'time') h += `<div class="opts"><div class="grid2"><label class="f">Start<input class="i" type="time" id="a_time" value="${g.time || ''}"></label><label class="f">End<input class="i" type="time" id="a_endtime" value="${g.endTime || ''}" ${g.time ? '' : 'disabled'}></label></div>${g.time ? `<div class="chips">${pick('time', '', 'Clear', false)}</div>` : ''}</div>`;
+  if (!g.shop && op === 'time') {
+    const [th, tm] = g.time ? g.time.split(':').map(Number) : [null, 0], pm = g.time ? th >= 12 : (a.pm !== undefined ? a.pm : true), h12 = th === null ? null : (th % 12 || 12);
+    const dur = g.time && g.endTime ? toMin(g.endTime) - toMin(g.time) : 0;
+    h += `<div class="opts"><div class="small" style="font-weight:600;color:var(--muted)">Start</div>
+      <div class="chips">${['AM', 'PM'].map(x => `<button class="chip ${(x === 'PM') === pm ? 'on' : ''}" data-a="atime" data-k="mer" data-v="${x}">${x}</button>`).join('')}</div>
+      <div class="chips tgrid">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<button class="chip ${h12 === x ? 'on' : ''}" data-a="atime" data-k="h" data-v="${x}">${x}</button>`).join('')}</div>
+      <div class="chips">${[0, 15, 30, 45].map(x => `<button class="chip ${g.time && tm === x ? 'on' : ''}" data-a="atime" data-k="m" data-v="${x}">:${pad(x)}</button>`).join('')}</div>
+      ${g.time ? `<div class="small" style="font-weight:600;color:var(--muted)">End</div><div class="chips">${[[0, 'None'], [30, '30 min'], [60, '1 hr'], [90, '1½ hr'], [120, '2 hr'], [180, '3 hr'], [240, '4 hr']].map(([m, l]) => `<button class="chip ${dur === m ? 'on' : ''}" data-a="atime" data-k="dur" data-v="${m}">${l}</button>`).join('')}</div>
+      <div class="chips">${pick('time', '', 'Clear time', false)}</div>` : ''}</div>`;
+  }
   if (!g.shop && op === 'end') h += `<div class="opts"><div class="row"><input class="i" type="date" id="a_end" aria-label="Last day" min="${g.date || t}" value="${g.endDate || ''}" style="flex:1">${g.endDate ? pick('endDate', '', 'Clear', false) : ''}</div></div>`;
   if (!g.shop && op === 'repeat') {
     const r = g.repeat, days = (r && r.days) || [];
@@ -2082,7 +2096,7 @@ const SHEETS = {
     <div class="row" style="margin-top:10px"><button class="btn primary" data-a="pasteshop" style="flex:1">Add to shopping list</button>${d.shared ? '<button class="btn" data-a="sharecards">Make cards instead</button>' : ''}</div>`;
   },
   capture(d) {
-    if (!d.a) d.a = { kind: 'task', title: d.text || '', preset: d.date || null, touched: {}, open: null };
+    if (!d.a) { d.a = { kind: 'task', title: d.text || '', preset: d.date || null, touched: {}, open: null }; if (d.time) Object.assign(d.a, { kind: 'event', time: d.time, touched: { kind: true, time: true } }); }
     return `<div class="seg" role="tablist">${[['event', 'Event'], ['task', 'Task']].map(([k, l]) => `<button data-a="akind" data-v="${k}" role="tab" class="${addDerive(d.a).kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="tbox"><div class="hl" id="a_hl" aria-hidden="true">${addMarks(d.a.title)}</div><textarea id="a_title" rows="1" autofocus aria-label="Title" autocomplete="off">${esc(d.a.title)}</textarea></div>
     <div id="a_rest">${addRest(d.a)}</div>${storeDatalist()}`;
@@ -2467,6 +2481,15 @@ async function act(a, el, ev) {
     case 'aday': { const a = addSync(), g = addDerive(a), days = new Set((g.repeat && g.repeat.days) || []); const i = +v; days.has(i) ? days.delete(i) : days.add(i);
       a.repeat = days.size ? { days: [...days].sort() } : null; a.touched.repeat = true; addRefresh(false); break; }
     case 'addsave': addSave(); break;
+    case 'atime': { const a = addSync(), g = addDerive(a), k = el.dataset.k; let [h, m] = g.time ? g.time.split(':').map(Number) : [null, 0];
+      const dur = g.time && g.endTime ? toMin(g.endTime) - toMin(g.time) : 0, pm = g.time ? h >= 12 : (a.pm !== undefined ? a.pm : true);
+      if (k === 'mer') { a.pm = v === 'PM'; if (h === null) { addRefresh(false); break; } h = (h % 12) + (a.pm ? 12 : 0); }
+      if (k === 'h') h = (+v % 12) + (pm ? 12 : 0);
+      if (k === 'm') { if (h === null) h = pm ? 12 : 9; m = +v; }
+      if (k === 'dur') { const e = toMin(g.time) + +v; a.endTime = +v && e < 1440 ? pad(Math.floor(e / 60)) + ':' + pad(e % 60) : null; a.touched.endTime = true; addRefresh(false); break; }
+      a.time = pad(h) + ':' + pad(m); a.touched.time = true;
+      if (dur) { const e = toMin(a.time) + dur; a.endTime = e < 1440 ? pad(Math.floor(e / 60)) + ':' + pad(e % 60) : null; a.touched.endTime = true; }
+      addRefresh(false); break; }
     case 'ring': {
       if (!card) return; const r = el.closest('.r'); if (r) r.classList.add('done');
       setTimeout(() => completeCard(card, card.type === 'project' ? { step: el.dataset.step } : {}), 260); break;
@@ -2607,7 +2630,7 @@ async function act(a, el, ev) {
     case 'calday': openDay(v); break;
     case 'dayshift': { const nd = addDays(view.slice(4), +v); calMonth = nd.slice(0, 7); view = 'day:' + nd; render(); loadEvents(); scrollDay(nd); break; }
     case 'daygo': { calMonth = v.slice(0, 7); view = 'day:' + v; render(); loadEvents(); scrollDay(v); break; }
-    case 'dayadd': openSheet('dayadd', { date: v, time: el.dataset.t || '', kind: 'task' }); break;
+    case 'dayadd': openSheet('capture', { date: v, time: el.dataset.t || '' }); break;
     case 'daykind': { sheetData.title = val('da_title'); sheetData.time = val('da_time'); sheetData.end = val('da_end'); sheetData.kind = v; renderSheet(); break; }
     case 'daysave': {
       const d = sheetData, title = val('da_title').trim(), tm = val('da_time') || null; if (!title) { toast('Add a title'); return; }
@@ -2838,7 +2861,8 @@ document.addEventListener('change', ev => {
   const tm = (el.id || '').match(/^(e|d\d+)_time$/);
   if (tm && el.value) { const sl = document.getElementById(tm[1] + '_slot'), r = document.getElementById(tm[1] + '_remind'); if (sl && r && (sl.value !== 'time' || !r.value)) { sl.value = 'time'; r.value = el.value; document.getElementById(tm[1] + '_remindwrap').hidden = false; } }
 });
-document.addEventListener('mousedown', ev => { if (ev.target.closest && ev.target.closest('[data-a="todobk"],[data-a="akind"],[data-a="aopen"],[data-a="aset"],[data-a="aday"]') && document.activeElement && document.activeElement.id === 'a_title') ev.preventDefault(); }); // keep the keyboard up while picking chips // keep the keyboard up while picking a bucket
+document.addEventListener('mousedown', ev => { if (ev.target.closest && ev.target.closest('[data-a="todobk"],[data-a="akind"],[data-a="aopen"],[data-a="aset"],[data-a="aday"]') && document.activeElement && document.activeElement.id === 'a_title') ev.preventDefault(); });
+document.addEventListener('mousedown', ev => { if (ev.target.closest && ev.target.closest('[data-a="atime"]') && document.activeElement && document.activeElement.id === 'a_title') ev.preventDefault(); }); // keep the keyboard up while picking chips // keep the keyboard up while picking a bucket
 document.addEventListener('input', ev => {
   if (ev.target.id === 'a_title' && sheet === 'capture') { addGrow(); const hl = document.getElementById('a_hl'); if (hl) hl.innerHTML = esc(ev.target.value) + '\u200b'; clearTimeout(addTimer); addTimer = setTimeout(() => addRefresh(true), 250); }
   if (ev.target.id === 'd0_title' && sheet === 'capture') { clearTimeout(liveTimer); liveTimer = setTimeout(liveFill, 350); }

@@ -192,7 +192,7 @@ textarea.i{min-height:90px;resize:vertical}
 .lbl.hev{background:var(--b);color:var(--on,#fff)}
 .lbl.done::before{display:none}
 /* calendar */
-.cal.fill{height:calc(100dvh - 196px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));min-height:420px;grid-template-rows:auto repeat(var(--wk,5),minmax(0,1fr))}
+.cal.fill{height:calc(100svh - 196px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));min-height:420px;grid-template-rows:auto repeat(var(--wk,5),minmax(0,1fr))}
 .cal.fill .day{min-height:0;overflow:hidden;padding:3px 1px}
 .cal.fill .lbl{font-size:10.5px;line-height:13px;padding:1px 2px;flex-shrink:0}
 .cal.fill .lbl.task::before{width:5px;height:5px;border-width:1.5px;margin-right:2px}
@@ -300,7 +300,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.02.3';
+const APP_VERSION = '2026.12.03.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -987,7 +987,10 @@ function fitCal() {
       let m = day.querySelector('.lbl.more'); if (!m) { m = document.createElement('span'); m.className = 'lbl more'; day.appendChild(m); } m.textContent = '+' + n; }
   });
 }
-window.addEventListener('resize', () => { if (S && tab === 'calendar' && !view) render(); });
+// re-fit the month grid when the screen size changes, but never while a sheet is open:
+// the keyboard resizes the screen, and redrawing then closed the keyboard and bounced
+let calResizeTimer = null;
+window.addEventListener('resize', () => { clearTimeout(calResizeTimer); calResizeTimer = setTimeout(() => { if (S && tab === 'calendar' && !view && !sheet && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) render(); }, 250); });
 function renderCalendar() {
   if (view && view.startsWith('day:')) return renderDay(view.slice(4));
   const days = monthGrid(calMonth), t = today(), sel = calSel || t;

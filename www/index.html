@@ -302,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.03.2';
+const APP_VERSION = '2026.12.09.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1209,7 +1209,7 @@ const ICONS = {
 };
 function go(t, v = null) { if (t === tab && v === view) return; navHistory.push({ tab, view }); if (navHistory.length > 30) navHistory.shift(); tab = t; view = v; showAll = false; render(); window.scrollTo(0, 0); }
 function back() { // on-screen Back and the Android back gesture both land here
-  if (sheet) { closeSheet(); return true; }
+  if (sheet) { keepTyped(); closeSheet(); return true; }
   while (navHistory.length) { const h = navHistory.pop(); if (h.tab !== tab || h.view !== view) { tab = h.tab; view = h.view; showAll = false; render(); window.scrollTo(0, 0); return true; } }
   if (view) { view = null; render(); return true; }
   if (tab !== 'today') { tab = 'today'; render(); return true; }
@@ -1867,6 +1867,15 @@ function renderMore() {
 
 /* ============ sheets ============ */
 function openSheet(name, data = {}) { { const tt = $('#toast'); if (tt) tt.hidden = true; } if (MONEY_SHEETS[name] && !SHEETS[name]) Object.assign(SHEETS, MONEY_SHEETS); sheet = name; sheetData = data; renderSheet(); }
+function keepTyped() { // Back or tapping outside keeps what was typed in a person or card sheet
+  if (!S) return;
+  if (sheet === 'person') { const p = S.people.find(x => x.id === sheetData.id); if (p && document.getElementById('p_name')) { readPerson(p); syncPersonName(p); syncBirthdayCard(p); save(); } }
+  if (sheet === 'card') { const c = S.cards.find(x => x.id === sheetData.id); if (c && document.getElementById('e_notes')) { let ch = false;
+    const n = val('e_notes'); if (n !== (c.notes || '')) { c.notes = n; ch = true; }
+    const t = val('e_title').trim(); if (t && t !== c.title) { c.title = t; ch = true; }
+    const st = val('newStep').trim(); if (st) { c.checklist.push({ id: uid(), text: st, done: false }); ch = true; }
+    if (ch) save(); } }
+}
 function closeSheet() { if (S && S.markers.some(m => m.draft)) { S.markers = S.markers.filter(m => !m.draft); save(); } sheet = null; sheetData = {}; stopTimerTick(); $('#overlay').innerHTML = ''; render(); }
 function renderSheet() {
   const o = $('#overlay');
@@ -1939,7 +1948,7 @@ function addDerive(a) {
   if (g.kind === 'event' && (!g.date || g.date === 'someday')) g.date = a.preset || today();
   if (g.kind === 'event') g.repeat = null;
   a._raw = raw; a._g = g; a._v = JSON.stringify([tch, a.kind, a.date, a.time, a.endTime, a.endDate, a.repeat, a.bucket, a.yearly, a.shop]);
-  if (!g.time || (g.endTime && g.endTime <= g.time)) g.endTime = null;
+  if (!g.time || (g.endTime && g.endTime <= g.time)) g.endTime = null; // an end before the start is dropped
   return g;
 }
 // the words Hestia understood ("friday 3pm", "every sunday") get a highlight in the title box
@@ -1967,7 +1976,6 @@ function addRest(a) {
   if (g.shop) h += `<button class="chip set" data-a="aset" data-k="shop" data-v="0">Shopping list ✕</button>`;
   else {
     h += chip('date', g.repeat && g.date ? 'Starts ' + dateChipLabel(g.date).replace(/^(Today|Tomorrow)$/, m => m.toLowerCase()) : g.repeat ? 'Starts today' : dateChipLabel(g.date), !!g.date);
-    h += chip('time', g.time ? fmtTime(g.time) + (g.endTime ? '–' + fmtTime(g.endTime) : '') : 'Time', !!g.time);
     if (ev) { h += chip('end', g.endDate && g.endDate > g.date ? 'Through ' + dateChipLabel(g.endDate) : 'Last day', !!(g.endDate && g.endDate > g.date)); h += `<button class="chip ${g.yearly ? 'set' : ''}" data-a="aset" data-k="yearly" data-v="${g.yearly ? 0 : 1}">Every year</button>`; }
     else h += chip('repeat', g.repeat ? repeatLabel(g.repeat) : 'Repeat', !!g.repeat);
     h += chip('bucket', g.bucket ? `<span class="dot" style="${bStyle(g.bucket)}"></span>${esc(bucketName(g.bucket))}` : 'Bucket', !!g.bucket);
@@ -1979,16 +1987,7 @@ function addRest(a) {
     if (!ev && !g.repeat) opts.push(['', 'No date'], ['someday', 'Someday']);
     h += `<div class="opts"><div class="chips">${opts.map(([v, l]) => pick('date', v, l, (g.date || '') === v)).join('')}</div><input class="i" type="date" id="a_date" aria-label="Pick a date" value="${g.date && g.date !== 'someday' ? g.date : ''}"></div>`;
   }
-  if (!g.shop && op === 'time') {
-    const [th, tm] = g.time ? g.time.split(':').map(Number) : [null, 0], pm = g.time ? th >= 12 : (a.pm !== undefined ? a.pm : true), h12 = th === null ? null : (th % 12 || 12);
-    const dur = g.time && g.endTime ? toMin(g.endTime) - toMin(g.time) : 0;
-    h += `<div class="opts"><div class="small" style="font-weight:600;color:var(--muted)">Start</div>
-      <div class="chips">${['AM', 'PM'].map(x => `<button class="chip ${(x === 'PM') === pm ? 'on' : ''}" data-a="atime" data-k="mer" data-v="${x}">${x}</button>`).join('')}</div>
-      <div class="chips tgrid">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<button class="chip ${h12 === x ? 'on' : ''}" data-a="atime" data-k="h" data-v="${x}">${x}</button>`).join('')}</div>
-      <div class="chips">${[0, 15, 30, 45].map(x => `<button class="chip ${g.time && tm === x ? 'on' : ''}" data-a="atime" data-k="m" data-v="${x}">:${pad(x)}</button>`).join('')}</div>
-      ${g.time ? `<div class="small" style="font-weight:600;color:var(--muted)">End</div><div class="chips">${[[0, 'None'], [30, '30 min'], [60, '1 hr'], [90, '1½ hr'], [120, '2 hr'], [180, '3 hr'], [240, '4 hr']].map(([m, l]) => `<button class="chip ${dur === m ? 'on' : ''}" data-a="atime" data-k="dur" data-v="${m}">${l}</button>`).join('')}</div>
-      <div class="chips">${pick('time', '', 'Clear time', false)}</div>` : ''}</div>`;
-  }
+  if (!g.shop) h += `<div class="grid2" style="margin-top:12px"><label class="f">Start time<input class="i" type="time" id="a_time" value="${g.time || ''}"></label><label class="f">End time<input class="i" type="time" id="a_endtime" value="${g.endTime || ''}"></label></div>`;
   if (!g.shop && op === 'end') h += `<div class="opts"><div class="row"><input class="i" type="date" id="a_end" aria-label="Last day" min="${g.date || t}" value="${g.endDate || ''}" style="flex:1">${g.endDate ? pick('endDate', '', 'Clear', false) : ''}</div></div>`;
   if (!g.shop && op === 'repeat') {
     const r = g.repeat, days = (r && r.days) || [];
@@ -2358,7 +2357,7 @@ async function act(a, el, ev) {
     case 'checkupdate': updateState = null; checkUpdate(true); break;
     case 'applyupdate': { const U = plug('CapacitorUpdater'); if (U && window.__updateId) { saveNow(); U.set({ id: window.__updateId }); } break; }
     case 'bucket': go('buckets', v); break;
-    case 'close': closeSheet(); break;
+    case 'close': keepTyped(); closeSheet(); break;
     case 'sheet': if (v === 'mimport') moneyDraft = null; openSheet(v); break;
     case 'capture': openSheet('capture', { date: tab === 'calendar' ? (view && view.startsWith('day:') ? view.slice(4) : calSel) : null }); break; // adding from a picked day goes on that day
     case 'showall': showAll = true; render(); break;
@@ -2425,6 +2424,7 @@ async function act(a, el, ev) {
       if (document.getElementById('e_due')) { card.due = val('e_due') || null; card.time = val('e_time') || null; card.end = card.time && val('e_end') > card.time ? val('e_end') : null; }
       if (document.getElementById('e_nudge')) { card.nudge = val('e_nudge'); readRemind('e', card); }
       if (document.getElementById('e_rdate')) { card.remindDate = val('e_rdate') || null; card.remindAt = val('e_rtime') || (card.remindDate ? '09:00' : null); }
+      { const st = val('newStep').trim(); if (st) card.checklist.push({ id: uid(), text: st, done: false }); }
       card.store = val('e_store').trim(); card.tags = val('e_tags').split(',').map(s => s.trim().toLowerCase()).filter(Boolean); card.notes = val('e_notes');
       closeSheet(); save(); toast('Saved'); break;
     }
@@ -2578,10 +2578,10 @@ async function act(a, el, ev) {
     }
     case 'newperson': { const p = { id: uid(), name: '', bucket: v, birthday: '', giftBudget: 0, facts: [], ideas: [] }; S.people.push(p); save(); openSheet('person', { id: p.id }); break; }
     case 'person': openSheet('person', { id }); break;
-    case 'addfact': { const p = S.people.find(x => x.id === id); const l = val('f_label').trim(), vv = val('f_value').trim(); if (!l || !vv) return; readPerson(p); p.facts.push({ id: uid(), label: l, value: vv, checked: today() }); save(); renderSheet(); break; }
+    case 'addfact': { const p = S.people.find(x => x.id === id); if (!val('f_label').trim() && !val('f_value').trim()) return; readPerson(p); save(); renderSheet(); break; }
     case 'factcheck': { const p = S.people.find(x => x.id === id); readPerson(p); const f = p.facts.find(x => x.id === v); f.checked = today(); save(); renderSheet(); break; }
     case 'delfact': { const p = S.people.find(x => x.id === id); if (!armedOk(el)) return; readPerson(p); p.facts = p.facts.filter(x => x.id !== v); save(); renderSheet(); break; }
-    case 'addidea': { const p = S.people.find(x => x.id === id); const t = val('i_text').trim(); if (!t) return; readPerson(p); p.ideas.push({ id: uid(), text: t, cost: parseFloat(val('i_cost')) || 0, note: val('i_note').trim().slice(0, 300), bought: false }); save(); renderSheet(); break; }
+    case 'addidea': { const p = S.people.find(x => x.id === id); if (!val('i_text').trim()) return; readPerson(p); save(); renderSheet(); break; }
     case 'ideabought': { const p = S.people.find(x => x.id === id); readPerson(p); const i = p.ideas.find(x => x.id === v); i.bought = el.checked; i.boughtAt = el.checked ? today() : null; { const li = linkedShop({ personId: p.id, ideaId: i.id }); if (li) setShopBought(li, el.checked); } save(); renderSheet(); break; }
     case 'saveperson': { const p = S.people.find(x => x.id === id); readPerson(p); syncPersonName(p); syncBirthdayCard(p); closeSheet(); save(); toast('Saved'); break; }
     case 'newfund': openSheet('fund', {}); break;
@@ -2698,6 +2698,11 @@ function syncPersonName(p) {
 }
 function readPerson(p) {
   if (!document.getElementById('p_name')) return;
+  // a detail or idea typed but not added yet still gets kept
+  const fl = val('f_label').trim(), fv = val('f_value').trim();
+  if (fl || fv) { p.facts.push({ id: uid(), label: fl && fv ? fl : 'Note', value: fv || fl, checked: today() }); ['f_label', 'f_value'].forEach(x => { const e = document.getElementById(x); if (e) e.value = ''; }); }
+  const it = val('i_text').trim();
+  if (it) { p.ideas.push({ id: uid(), text: it, cost: parseFloat(val('i_cost')) || 0, note: val('i_note').trim().slice(0, 300), bought: false }); ['i_text', 'i_cost', 'i_note'].forEach(x => { const e = document.getElementById(x); if (e) e.value = ''; }); }
   p.name = val('p_name').trim(); p.birthday = val('p_bd'); p.giftBudget = parseFloat(val('p_budget')) || 0;
   p.ideas.forEach(i => { const el = document.getElementById('in_' + i.id); if (el) i.note = el.value.trim().slice(0, 300); });
 }
@@ -2844,7 +2849,7 @@ document.addEventListener('change', ev => {
   if (sheet === 'capture' && sheetData.a && /^a_(date|time|endtime|end|every)$/.test(ev.target.id || '')) { const a = addSync(), id = ev.target.id, vv = ev.target.value;
     if (id === 'a_date') { a.date = vv || null; a.touched.date = true; a.open = null; }
     if (id === 'a_time') { a.time = vv || null; a.touched.time = true; }
-    if (id === 'a_endtime') { a.endTime = vv || null; a.touched.endTime = true; }
+    if (id === 'a_endtime') { a.endTime = vv || null; a.touched.endTime = true; if (vv && !addDerive(a).time) { const st = toMin(vv) - 60; a.time = pad(Math.floor(Math.max(0, st) / 60)) + ':' + pad(Math.max(0, st) % 60); a.touched.time = true; } }
     if (id === 'a_end') { a.endDate = vv || null; a.touched.endDate = true; }
     if (id === 'a_every') { const n = parseInt(vv); a.repeat = n > 0 ? { every: Math.min(999, n) } : null; a.touched.repeat = true; addPin(a, ['date']); }
     addRefresh(false); return; }
@@ -2873,7 +2878,8 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.id === 'a_title' && !ev.shiftKey) { ev.preventDefault(); addSave(); return; }
   if (ev.key === 'Enter' && ev.target.id === 'hSpace') { ev.preventDefault(); const b = document.querySelector('[data-a="haddspace"]'); if (b) act('haddspace', b); }
   if (ev.key === 'Enter' && (ev.target.id === 'hValue' || ev.target.id === 'hLabel')) { ev.preventDefault(); const b = document.querySelector('[data-a="haddentry"]'); if (b) act('haddentry', b); }
-  if (ev.key === 'Escape' && sheet) closeSheet();
+  if (ev.key === 'Escape' && sheet) { keepTyped(); closeSheet(); }
+  if (ev.key === 'Enter' && /^(f_label|f_value|i_text|i_cost|i_note|newStep)$/.test(ev.target.id)) { ev.preventDefault(); const b = document.querySelector(ev.target.id === 'newStep' ? '[data-a="addstep"]' : ev.target.id.startsWith('f_') ? '[data-a="addfact"]' : '[data-a="addidea"]'); if (b) act(b.dataset.a, b); }
   if (ev.key === 'Enter' && ev.target.id === 'capText' && !ev.shiftKey) { ev.preventDefault(); act('parse', ev.target); }
   if (ev.key === 'Enter' && ev.target.id === 'd0_title' && sheet === 'capture') { ev.preventDefault(); clearTimeout(liveTimer); act('savedrafts', ev.target); }
   if (ev.key === 'Enter' && ev.target.id === 'todoAdd') { ev.preventDefault(); act('todoadd', ev.target); }

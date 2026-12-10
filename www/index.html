@@ -302,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.09.1';
+const APP_VERSION = '2026.12.10.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -812,6 +812,14 @@ async function doSchedule() {
       if (ov && mat > now) list.push({ id: nid++, channelId: 'nudges', title: 'Your day', body: ov.body, largeBody: ov.large, summaryText: parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), schedule: { at: mat, allowWhileIdle: true }, extra: { review: d } });
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
       cardEvents(d).filter(c => c.due === d && c.slot === 'time' && c.remindAt).forEach(c => { const at = parseYmd(d); const [h, m] = c.remindAt.split(':').map(Number); at.setHours(h, m, 0, 0); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: c.title, body: c.time ? fmtTime(c.time) : 'Today', schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } }); });
+      // anything still undone from an earlier day gets a push each morning until it's done; reopening the app reschedules, so finished items drop off
+      if (day >= 1) {
+        const late = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && (() => { const e = effectiveDue(c); return e && e < d && e >= addDays(t, -60); })() && !(c.snoozeUntil && c.snoozeUntil > d))
+          .sort((a, b) => effectiveDue(a).localeCompare(effectiveDue(b)));
+        const at = parseYmd(d); const [h, m] = slots[0].split(':').map(Number); at.setHours(h, m, 0, 0);
+        if (late.length === 1) list.push({ id: nid++, channelId: 'nudges', title: late[0].title, body: 'Overdue ' + diffDays(d, effectiveDue(late[0])) + 'd', schedule: { at, allowWhileIdle: true }, actionTypeId: 'answer', extra: { cardId: late[0].id } });
+        else if (late.length > 1) list.push({ id: nid++, channelId: 'nudges', title: late.length + ' overdue', body: late.slice(0, 4).map(c => c.title).join(', ') + (late.length > 4 ? '…' : ''), largeBody: late.map(c => c.title + ' · ' + diffDays(d, effectiveDue(c)) + 'd').join('\n'), schedule: { at, allowWhileIdle: true } });
+      }
       const dayDue = S.cards.filter(c => !c.done && c.type !== 'someday' && c.type !== 'project' && c.type !== 'event' && c.nudge !== 'quiet' && (() => { const e = effectiveDue(c); return e && (day === 0 ? e <= d : e === d); })() && !(c.snoozeUntil && c.snoozeUntil > d));
       const byTime = {};
       dayDue.forEach(c => {

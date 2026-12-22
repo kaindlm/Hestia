@@ -302,7 +302,8 @@ public class HestiaWidget extends AppWidgetProvider {
 
         rv.setOnClickPendingIntent(R.id.w_grid, openApp(ctx, "calendar", 1));
         rv.setOnClickPendingIntent(R.id.w_month, openApp(ctx, "calendar", 2));
-        rv.setOnClickPendingIntent(R.id.w_add, openApp(ctx, "capture", 3));
+        { Intent qa = new Intent(ctx, QuickAddActivity.class); qa.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+          rv.setOnClickPendingIntent(R.id.w_add, PendingIntent.getActivity(ctx, 3, qa, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)); }
         rv.setOnClickPendingIntent(R.id.w_upcoming, openApp(ctx, "day", 4));
 
         // one shopping line: "Shopping · 6 items (Home Depot 3)"

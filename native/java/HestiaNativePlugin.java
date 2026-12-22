@@ -149,13 +149,14 @@ public class HestiaNativePlugin extends Plugin {
         call.resolve();
     }
 
-    /** Card ids tapped Done on the widget since the app last asked. */
+    /** Card ids tapped Done on the widget, and tasks added with the widget's +, since the app last asked. */
     @PluginMethod
     public void takeWidgetActions(PluginCall call) {
-        String s = prefs().getString("pending", "[]");
-        prefs().edit().putString("pending", "[]").apply();
+        String s = prefs().getString("pending", "[]"), adds = prefs().getString("adds", "[]");
+        prefs().edit().putString("pending", "[]").putString("adds", "[]").apply();
         JSObject r = new JSObject();
         try { r.put("done", new JSArray(s)); } catch (Exception e) { r.put("done", new JSArray()); }
+        try { r.put("adds", new JSArray(adds)); } catch (Exception e) { r.put("adds", new JSArray()); }
         call.resolve(r);
     }
 

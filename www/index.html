@@ -302,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.22.2';
+const APP_VERSION = '2026.12.22.3';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1330,7 +1330,7 @@ function lateChoice(c, how, date) {
 }
 // the morning review: the phone's alarm opens it full screen at the set time (native, from the Dec 22 rebuild)
 let mrTimer = null;
-function mrDay() { const at = (S.settings.mreviewAt || '05:30'), n = new Date(), now = pad(n.getHours()) + ':' + pad(n.getMinutes()); return now < at ? today() : addDays(today(), 1); }
+function mrDay() { const at = (S.settings.mreviewAt || '06:00'), n = new Date(), now = pad(n.getHours()) + ':' + pad(n.getMinutes()); return now < at ? today() : addDays(today(), 1); }
 function mrLists(d) {
   const late = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && !(c.type === 'recurring' && paused()) && effectiveDue(c) && effectiveDue(c) < d && !(c.snoozeUntil && c.snoozeUntil > d)).sort((a, b) => effectiveDue(a).localeCompare(effectiveDue(b)));
   const due = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && !(c.type === 'recurring' && paused()) && effectiveDue(c) === d && !(c.snoozeUntil && c.snoozeUntil > d));
@@ -1341,7 +1341,7 @@ function syncMorningReview() {
   mrTimer = setTimeout(async () => {
     const l = mrLists(mrDay()), n = (k, one, many) => k ? k + ' ' + (k === 1 ? one : many) : '';
     const body = [n(l.due.length, 'task', 'tasks'), n(l.events.length, 'event', 'events'), l.late.length ? l.late.length + ' late' : ''].filter(Boolean).join(' · ') || 'Nothing planned';
-    try { const r = await H.setMorningReview({ on: S.settings.mreviewOn !== false, time: S.settings.mreviewAt || '05:30', body });
+    try { const r = await H.setMorningReview({ on: S.settings.mreviewOn !== false, time: S.settings.mreviewAt || '06:00', body });
       const full = !r || r.fullScreen !== false; if (!S.settings.mrNative || S.settings.mrFull !== full) { S.settings.mrNative = true; S.settings.mrFull = full; save(); if (tab === 'more') render(); } } catch (e) {}
   }, 500);
 }
@@ -1856,7 +1856,7 @@ function renderMore() {
   const tp = themePref();
   return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Settings</h1></header><main class="wrap">
   ${st.mrNative ? `<div class="section-label">Morning review</div>
-  <div class="card" style="flex-direction:column;align-items:stretch"><div class="switch-row"><button class="sw-toggle ${st.mreviewOn !== false ? 'on' : ''}" data-a="mron" aria-label="Morning review"><i></i></button><label class="f" style="flex:1">Time<input class="i" type="time" id="mr_at" value="${st.mreviewAt || '05:30'}" data-a="mreviewat"></label></div>
+  <div class="card" style="flex-direction:column;align-items:stretch"><div class="switch-row"><button class="sw-toggle ${st.mreviewOn !== false ? 'on' : ''}" data-a="mron" aria-label="Morning review"><i></i></button><label class="f" style="flex:1">Time<input class="i" type="time" id="mr_at" value="${st.mreviewAt || '06:00'}" data-a="mreviewat"></label></div>
   ${st.mrFull === false ? `<div class="row between" style="margin-top:8px"><span>Full screen is off</span><button class="btn small primary" data-a="mrfull">Turn on</button></div>` : ''}</div>` : ''}
   <div class="section-label">Daily check-ins</div>
   <div class="card" style="flex-direction:column;align-items:stretch"><div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">${st.checkins.map((c, i) => `<label class="f">${['Morning', 'After work', 'Evening'][i]}<input class="i" style="padding:8px 6px;font-size:14px" type="time" id="ck${i}" value="${c}" data-a="checkin" data-v="${i}"></label>`).join('')}</div></div>

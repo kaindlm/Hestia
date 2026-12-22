@@ -35,7 +35,7 @@ public class MorningReviewReceiver extends BroadcastReceiver {
         PendingIntent fire = PendingIntent.getBroadcast(ctx, 5301, new Intent(ctx, MorningReviewReceiver.class).setAction(ACTION), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         am.cancel(fire);
         if (!p.getBoolean("mr_on", false)) return;
-        String[] hm = p.getString("mr_time", "05:30").split(":");
+        String[] hm = p.getString("mr_time", "06:00").split(":");
         Calendar c = Calendar.getInstance();
         c.set(Calendar.HOUR_OF_DAY, Integer.parseInt(hm[0]));
         c.set(Calendar.MINUTE, Integer.parseInt(hm[1]));

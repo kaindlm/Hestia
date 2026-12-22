@@ -181,8 +181,8 @@ public class HestiaNativePlugin extends Plugin {
     /** The morning review: on or off, its time, and the line its notification shows. */
     @PluginMethod
     public void setMorningReview(PluginCall call) {
-        String time = call.getString("time", "05:30");
-        if (time == null || !time.matches("\\d{2}:\\d{2}")) time = "05:30";
+        String time = call.getString("time", "06:00");
+        if (time == null || !time.matches("\\d{2}:\\d{2}")) time = "06:00";
         String body = call.getString("body", "");
         if (body != null && body.length() > 200) body = body.substring(0, 200);
         prefs().edit().putBoolean("mr_on", Boolean.TRUE.equals(call.getBoolean("on", true))).putString("mr_time", time).putString("mr_body", body == null ? "" : body).apply();

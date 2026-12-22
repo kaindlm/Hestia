@@ -302,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.22.1';
+const APP_VERSION = '2026.12.22.2';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -749,7 +749,7 @@ async function setupNotifications() {
   } catch (e) { console.warn('notifications', e); }
 }
 let schedTimer;
-function scheduleNotifications() { if (!notifReady) return; clearTimeout(schedTimer); schedTimer = setTimeout(doSchedule, 800); }
+function scheduleNotifications() { syncMorningReview(); if (!notifReady) return; clearTimeout(schedTimer); schedTimer = setTimeout(doSchedule, 800); }
 /* ============ morning overview and calendar birthdays, all worked out on the phone ============ */
 const isBdayCal = c => /birthday/i.test((c && c.name) || '');
 const isHolidayCal = c => /holiday/i.test((c && c.name) || '');
@@ -813,7 +813,7 @@ async function doSchedule() {
       if (S.settings.pausedUntil && d <= S.settings.pausedUntil) continue;
       cardEvents(d).filter(c => c.due === d && c.slot === 'time' && c.remindAt).forEach(c => { const at = parseYmd(d); const [h, m] = c.remindAt.split(':').map(Number); at.setHours(h, m, 0, 0); if (at > now) list.push({ id: nid++, channelId: 'nudges', title: c.title, body: c.time ? fmtTime(c.time) : 'Today', schedule: { at, allowWhileIdle: true }, extra: { cardId: c.id } }); });
       // anything still undone from an earlier day gets a push each morning until it's done; reopening the app reschedules, so finished items drop off
-      if (day >= 1) {
+      if (day >= 1 && !S.settings.mrNative) {
         const late = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && (() => { const e = effectiveDue(c); return e && e < d && e >= addDays(t, -60); })() && !(c.snoozeUntil && c.snoozeUntil > d))
           .sort((a, b) => effectiveDue(a).localeCompare(effectiveDue(b)));
         const at = parseYmd(d); const [h, m] = slots[0].split(':').map(Number); at.setHours(h, m, 0, 0);
@@ -1197,6 +1197,7 @@ async function nativeOpen() {
     if (tg.startsWith('card:')) { if (S.cards.some(c => c.id === tid)) { go('today'); openSheet('card', { id: tid }); } else go('today'); return; }
     if (tg.startsWith('todo:')) { go('today'); if (S.cards.some(c => c.id === tid)) openSheet('card', { id: tid }); return; }
     if (tg === 'day') { go('calendar', 'day:' + today()); return; }
+    if (tg === 'review') { if (sheet) closeSheet(); mrDone = {}; mrSnap = null; navHistory.length = 0; tab = 'today'; view = null; go('today', 'review'); return; }
     if (target === 'calendar') go('calendar'); else if (target === 'capture') openSheet('capture'); else if (target === 'today') go('today'); else if (target === 'shop') go('shop'); };
   const shared = text => { if (text && text.trim()) openSheet('shoppaste', { text: text.trim(), shared: true }); };
   try { const r = await H.takeLaunchTarget(); if (r && r.target) handle(r.target); } catch {}
@@ -1236,6 +1237,7 @@ function render() {
   else if (tab === 'money') h = renderMoney();
   else if (tab === 'shop') h = renderShop();
   else if (tab === 'more') h = renderMore();
+  if (tab === 'today' && view === 'review') { app.innerHTML = h; renderSheet(); return; } // the morning review fills the screen
   app.innerHTML = h + `
   <button class="fab" data-a="capture" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <nav class="bottom"><div class="in">${[['today', 'Today'], ['calendar', 'Calendar'], ['buckets', 'Buckets'], ['money', 'Money']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${ICONS[k]}${l}</button>`).join('')}</div></nav>`;
@@ -1318,7 +1320,7 @@ const cardWhen = (c, x) => c.time && x === c.due ? fmtTime(c.time) + (c.end && c
 const LATE_DAYS = 3;
 function lateList() { const t = today(); return S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && !(c.type === 'recurring' && paused()) && effectiveDue(c) && diffDays(t, effectiveDue(c)) >= LATE_DAYS && !(c.snoozeUntil && c.snoozeUntil > t)).sort((a, b) => effectiveDue(a).localeCompare(effectiveDue(b))); }
 let lateAskedAt = 0;
-function askLate(force) { if (!S || sheet || (!force && Date.now() - lateAskedAt < 3 * 3600e3)) return; const l = lateList(); if (!l.length) return; lateAskedAt = Date.now(); openSheet('late', {}); }
+function askLate(force) { if (!S || S.settings.mrNative || sheet || (!force && Date.now() - lateAskedAt < 3 * 3600e3)) return; const l = lateList(); if (!l.length) return; lateAskedAt = Date.now(); openSheet('late', {}); }
 function lateChoice(c, how, date) {
   const t = today();
   if (how === 'today') { if (c.type === 'recurring') c.recur.lastDone = addDays(t, -(c.recur.every || 1)); else c.due = t; if (c.type === 'recurring' && (recurDays(c) || c.recur.random)) { c.recur.lastDone = null; if (c.recur.random) c.recur.nextDue = t; else c.recur.start = t; } }
@@ -1326,8 +1328,42 @@ function lateChoice(c, how, date) {
   if (how === 'drop') { if (c.type === 'recurring') { if (c.recur.random) rollRandom(c, t); else c.recur.lastDone = t; } else { c.done = true; c.doneAt = t; c.dropped = true; } }
   c.snoozeUntil = null; save(); scheduleNotifications();
 }
+// the morning review: the phone's alarm opens it full screen at the set time (native, from the Dec 22 rebuild)
+let mrTimer = null;
+function mrDay() { const at = (S.settings.mreviewAt || '05:30'), n = new Date(), now = pad(n.getHours()) + ':' + pad(n.getMinutes()); return now < at ? today() : addDays(today(), 1); }
+function mrLists(d) {
+  const late = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && !(c.type === 'recurring' && paused()) && effectiveDue(c) && effectiveDue(c) < d && !(c.snoozeUntil && c.snoozeUntil > d)).sort((a, b) => effectiveDue(a).localeCompare(effectiveDue(b)));
+  const due = S.cards.filter(c => !c.done && (c.type === 'task' || c.type === 'recurring') && !(c.type === 'recurring' && paused()) && effectiveDue(c) === d && !(c.snoozeUntil && c.snoozeUntil > d));
+  return { late, due, events: cardEvents(d) };
+}
+function syncMorningReview() {
+  const H = HN(); if (!H || !S) return; clearTimeout(mrTimer);
+  mrTimer = setTimeout(async () => {
+    const l = mrLists(mrDay()), n = (k, one, many) => k ? k + ' ' + (k === 1 ? one : many) : '';
+    const body = [n(l.due.length, 'task', 'tasks'), n(l.events.length, 'event', 'events'), l.late.length ? l.late.length + ' late' : ''].filter(Boolean).join(' · ') || 'Nothing planned';
+    try { const r = await H.setMorningReview({ on: S.settings.mreviewOn !== false, time: S.settings.mreviewAt || '05:30', body });
+      const full = !r || r.fullScreen !== false; if (!S.settings.mrNative || S.settings.mrFull !== full) { S.settings.mrNative = true; S.settings.mrFull = full; save(); if (tab === 'more') render(); } } catch (e) {}
+  }, 500);
+}
+let mrDone = {}, mrSnap = null;
+function renderMReview() {
+  const t = today(), l = mrLists(t), { dayEvents } = dayHelpers();
+  const row = (c, late) => { const did = mrDone[c.id], n = late ? Math.max(1, diffDays(t, mrSnap.dueOf[c.id] || t)) : 0;
+    return `<div class="rw"><div class="r ${did ? 'done' : ''}" style="${bStyle(c.bucket)}"><div class="rt" data-a="open" data-id="${c.id}"><span class="t">${esc(c.title)}</span><span class="m ${late ? 'warn' : ''}">${did ? did : metaJoin([c.bucket ? esc(bucketName(c.bucket)) : '', late ? n + (n === 1 ? ' day' : ' days') + ' late' : '', c.type === 'recurring' ? recurText(c) : ''])}</span></div>
+      ${did ? '' : `<div class="row" style="gap:4px"><button class="btn small primary" data-a="mr" data-id="${c.id}" data-v="keep">${late ? 'Today' : 'Keep'}</button><button class="btn small" data-a="mr" data-id="${c.id}" data-v="tomorrow">Tomorrow</button><button class="btn small ghost danger" data-a="mr" data-id="${c.id}" data-v="drop">Drop</button></div>`}</div></div>`; };
+  if (!mrSnap || mrSnap.day !== t) mrSnap = { day: t, late: l.late.map(c => c.id), due: l.due.map(c => c.id), dueOf: Object.fromEntries(l.late.map(c => [c.id, effectiveDue(c)])) }; // rows stay put while you go through them
+  const pick = ids => ids.map(id => S.cards.find(c => c.id === id)).filter(c => c && (!c.done || mrDone[c.id]));
+  const lateRows = pick(mrSnap.late).map(c => row(c, true)), dueRows = pick(mrSnap.due).map(c => row(c, false));
+  const ev = dayEvents(t, true);
+  let h = `<header class="top wrap"><h1>${parseYmd(t).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h1></header><main class="wrap">`;
+  if (lateRows.length) h += `<section class="blk2 late"><div class="bh">Late</div>${lateRows.join('')}</section>`;
+  if (ev.length) h += `<section class="blk2"><div class="bh">Events</div>${ev.join('')}</section>`;
+  h += `<section class="blk2"><div class="bh">Tasks</div>${dueRows.join('') || '<p class="bnote">Nothing due today</p>'}</section>`;
+  return h + `<button class="btn primary" style="width:100%;margin-top:16px;min-height:48px" data-a="mrdone">Done</button></main>`;
+}
 let todayFold = {};
 function renderToday() {
+  if (view === 'review') return renderMReview();
   const t = today(), d = new Date(), { dayEvents, notesFor } = dayHelpers();
   const items = todayList().filter(x => x.kind !== 'leadup');
   const late = items.filter(x => x.kind === 'task' && x.over > 0), now = items.filter(x => !(x.kind === 'task' && x.over > 0));
@@ -1819,6 +1855,9 @@ function renderMore() {
   const st = S.settings, m = meta();
   const tp = themePref();
   return `<header class="top wrap"><div class="row"><button class="btn small ghost" data-a="back" aria-label="Back">‹ Back</button></div><h1 style="margin-top:6px">Settings</h1></header><main class="wrap">
+  ${st.mrNative ? `<div class="section-label">Morning review</div>
+  <div class="card" style="flex-direction:column;align-items:stretch"><div class="switch-row"><button class="sw-toggle ${st.mreviewOn !== false ? 'on' : ''}" data-a="mron" aria-label="Morning review"><i></i></button><label class="f" style="flex:1">Time<input class="i" type="time" id="mr_at" value="${st.mreviewAt || '05:30'}" data-a="mreviewat"></label></div>
+  ${st.mrFull === false ? `<div class="row between" style="margin-top:8px"><span>Full screen is off</span><button class="btn small primary" data-a="mrfull">Turn on</button></div>` : ''}</div>` : ''}
   <div class="section-label">Daily check-ins</div>
   <div class="card" style="flex-direction:column;align-items:stretch"><div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">${st.checkins.map((c, i) => `<label class="f">${['Morning', 'After work', 'Evening'][i]}<input class="i" style="padding:8px 6px;font-size:14px" type="time" id="ck${i}" value="${c}" data-a="checkin" data-v="${i}"></label>`).join('')}</div></div>
   <div class="section-label">Day markers</div>
@@ -2481,6 +2520,14 @@ async function act(a, el, ev) {
     case 'aday': { const a = addSync(), g = addDerive(a), days = new Set((g.repeat && g.repeat.days) || []); const i = +v; days.has(i) ? days.delete(i) : days.add(i);
       a.repeat = days.size ? { days: [...days].sort() } : null; a.touched.repeat = true; addRefresh(false); break; }
     case 'addsave': addSave(); break;
+    case 'mr': { if (!card) return; const t = today(), late = mrSnap ? mrSnap.late.includes(card.id) : effectiveDue(card) < t;
+      if (v === 'keep') { if (late) lateChoice(card, 'today'); mrDone[card.id] = 'Today'; }
+      if (v === 'tomorrow') { if (card.type === 'recurring') { card.snoozeUntil = addDays(t, 1); save(); scheduleNotifications(); } else lateChoice(card, 'date', addDays(t, 1)); mrDone[card.id] = 'Tomorrow'; }
+      if (v === 'drop') { lateChoice(card, 'drop'); mrDone[card.id] = card.type === 'recurring' ? 'Skipped' : 'Dropped'; }
+      render(); break; }
+    case 'mrdone': mrDone = {}; mrSnap = null; navHistory.length = 0; tab = 'today'; view = null; render(); window.scrollTo(0, 0); break;
+    case 'mrfull': { const H = HN(); if (H) H.openFullScreenSettings().catch(() => {}); break; }
+    case 'mron': S.settings.mreviewOn = S.settings.mreviewOn === false; save(); syncMorningReview(); render(); break;
     case 'late': { if (!card) return; if (v === 'date' && !val('late_date')) { toast('Pick a date'); return; } lateChoice(card, v, val('late_date')); if (lateList().length) renderSheet(); else { closeSheet(); toast('All caught up'); } render(); break; }
     case 'atime': { const a = addSync(), g = addDerive(a), k = el.dataset.k; let [h, m] = g.time ? g.time.split(':').map(Number) : [null, 0];
       const dur = g.time && g.endTime ? toMin(g.endTime) - toMin(g.time) : 0, pm = g.time ? h >= 12 : (a.pm !== undefined ? a.pm : true);
@@ -2859,7 +2906,7 @@ document.addEventListener('change', ev => {
   if (ev.target.id === 'mi_file') { moneyReadFile(); return; }
   const el = ev.target; if (!S || !el.dataset) return;
   if (el.dataset.a === 'checkin') { S.settings.checkins[+el.dataset.v] = el.value; save(); }
-  if (el.dataset.a === 'reviewat' && el.value) { S.settings.reviewAt = el.value; save(); }
+  if (el.dataset.a === 'mreviewat' && el.value) { S.settings.mreviewAt = el.value; save(); syncMorningReview(); }
   if (el.dataset.a === 'lockmin') { S.settings.lockMinutes = +el.value; save(); }
   if ((sheet === 'drafts' || sheet === 'capture') && /^d\d+_type$/.test(el.id || '')) { readDrafts(); sheetData.drafts.forEach(x => { x.fresh = false; }); renderSheet(); }
   if (el.dataset.mkpattern) { const v2 = el.value; document.getElementById('mk_week').hidden = !(v2 === '1' || v2 === '2'); document.getElementById('mk_cycle').hidden = v2 !== 'cycle'; document.getElementById('mk_startwrap').hidden = !(v2 === '2' || v2 === 'cycle'); }

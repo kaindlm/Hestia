@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -40,13 +41,30 @@ public class HestiaNativePlugin extends Plugin {
         if (i != null) {
             launchTarget = i.getStringExtra("open");
             sharedText = sharedTextOf(i);
+            if ("review".equals(launchTarget)) wakeForReview();
         }
+        MorningReviewReceiver.arm(getContext());
+    }
+
+    /** Opened by the morning review: light the screen and ask for the fingerprint, so nothing shows over the lock screen. */
+    private void wakeForReview() {
+        android.app.Activity a = getActivity();
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= 27) {
+                a.setTurnScreenOn(true);
+                android.app.KeyguardManager km = (android.app.KeyguardManager) a.getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) km.requestDismissKeyguard(a, null);
+            }
+        });
+        MorningReviewReceiver.clear(getContext());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         String t = intent.getStringExtra("open");
+        if ("review".equals(t)) wakeForReview();
         if (t != null) {
             JSObject d = new JSObject();
             d.put("target", t);
@@ -158,6 +176,32 @@ public class HestiaNativePlugin extends Plugin {
         try { r.put("done", new JSArray(s)); } catch (Exception e) { r.put("done", new JSArray()); }
         try { r.put("adds", new JSArray(adds)); } catch (Exception e) { r.put("adds", new JSArray()); }
         call.resolve(r);
+    }
+
+    /** The morning review: on or off, its time, and the line its notification shows. */
+    @PluginMethod
+    public void setMorningReview(PluginCall call) {
+        String time = call.getString("time", "05:30");
+        if (time == null || !time.matches("\\d{2}:\\d{2}")) time = "05:30";
+        String body = call.getString("body", "");
+        if (body != null && body.length() > 200) body = body.substring(0, 200);
+        prefs().edit().putBoolean("mr_on", Boolean.TRUE.equals(call.getBoolean("on", true))).putString("mr_time", time).putString("mr_body", body == null ? "" : body).apply();
+        MorningReviewReceiver.arm(getContext());
+        JSObject r = new JSObject();
+        boolean full = true;
+        if (Build.VERSION.SDK_INT >= 34) full = ((android.app.NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE)).canUseFullScreenIntent();
+        r.put("fullScreen", full);
+        call.resolve(r);
+    }
+
+    /** Android 14 lets people turn full-screen alerts off per app; this opens that switch. */
+    @PluginMethod
+    public void openFullScreenSettings(PluginCall call) {
+        Intent i = Build.VERSION.SDK_INT >= 34 ? new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getContext().getPackageName()))
+            : new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(i); } catch (Exception e) { }
+        call.resolve();
     }
 
     @PluginMethod

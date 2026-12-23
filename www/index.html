@@ -302,7 +302,7 @@ const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plug = name => native && Cap.Plugins ? Cap.Plugins[name] : null;
 
 /* ============ remote updates: only app code is downloaded, data stays on the phone ============ */
-const APP_VERSION = '2026.12.22.3';
+const APP_VERSION = '2026.12.23.1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/kaindlm/hestia/main/update/';
 let updateState = null, lastUpdateCheck = 0; // null | 'checking' | 'ready' | 'latest' | 'error'
 const verCmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1141,7 +1141,12 @@ function pushWidget() {
     const shop = shopSummary(shopOpen().filter(x => !x.gift)); // gifts never reach the home screen
     const markers = {}; // Hestia's own markers; calendars set to Marker are read by the widget itself
     for (let d = first < t ? first : t; d <= last; d = addDays(d, 1)) { const ms = S.markers.filter(m => markerOn(m, d)); if (ms.length) markers[d] = ms.map(m => ({ k: m.type === 'trip' ? 'tint' : 'bar', c: paletteOf(m.color).light, cd: paletteOf(m.color).dark })); }
-    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, win: last, calModes: modes, items, todos: undated().map(x => ({ id: x.id, title: x.title })), shop, markers, hist, later, rules, mrules, theme: themePref() }) }).catch(() => {});
+    // the to-do widget: open tasks and repeats (by date, undated last) and its list menu
+    const tasks = S.cards.filter(c => !c.done && (c.type === 'task' || (c.type === 'recurring' && c.recur))).map(c => ({ c, d: c.type === 'task' ? (c.due ? effectiveDue(c) : '') : recurDue(c) })).filter(x => x.c.type === 'task' || x.d <= addDays(t, 14))
+      .sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999') || (a.c.created || '').localeCompare(b.c.created || ''))
+      .map(({ c, d }) => ({ id: c.id, t: c.title, d, r: c.type === 'recurring' ? 1 : 0, b: c.bucket || '', bn: c.bucket ? bucketName(c.bucket) : '', ...col(c.bucket) }));
+    const lists = [{ id: 'today', n: 'Today' }, { id: 'all', n: 'All tasks' }].concat(S.buckets.slice().sort((a, b) => a.order - b.order).map(b => ({ id: b.id, n: b.name })));
+    H.setWidgetData({ json: JSON.stringify({ updated: Date.now(), today: t, win: last, calModes: modes, items, todos: undated().map(x => ({ id: x.id, title: x.title })), tasks, lists, shop, markers, hist, later, rules, mrules, theme: themePref() }) }).catch(() => {});
   }, 300);
 }
 async function takeWidgetActions() {
@@ -1149,7 +1154,7 @@ async function takeWidgetActions() {
   try {
     const r = await H.takeWidgetActions(); const ids = r.done || [];
     let n = 0, na = 0;
-    (r.adds || []).forEach(x => { if (!x || !x.title || S.cards.some(c => c.id === x.id)) return; const c = newCard({ title: cap(String(x.title).trim()).slice(0, 200), bucket: null, type: 'task' }); c.id = String(x.id).slice(0, 40); S.cards.push(c); na++; }); ids.forEach(id => { const td = S.todos.find(x => x.id === id); if (td) { S.todos = S.todos.filter(x => x !== td); S.completions.push({ id: uid(), todoId: td.id, date: today(), title: td.title, todo: { ...td } }); n++; return; } const c = S.cards.find(x => x.id === id); if (c && !c.done && c.type !== 'event' && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
+    (r.adds || []).forEach(x => { if (!x || !x.title || S.cards.some(c => c.id === x.id)) return; const b = S.buckets.some(y => y.id === x.b) ? x.b : null, c = newCard({ title: cap(String(x.title).trim()).slice(0, 200), bucket: b, type: 'task' }); c.id = String(x.id).slice(0, 40); if (x.today) c.due = today(); S.cards.push(c); na++; }); ids.forEach(id => { const td = S.todos.find(x => x.id === id); if (td) { S.todos = S.todos.filter(x => x !== td); S.completions.push({ id: uid(), todoId: td.id, date: today(), title: td.title, todo: { ...td } }); n++; return; } const c = S.cards.find(x => x.id === id); if (c && !c.done && c.type !== 'event' && !(c.type === 'recurring' && c.recur.lastDone === today())) { completeQuiet(c); n++; } });
     if (n || na) { save(); render(); if (n) toast(n + ' done from the widget'); }
   } catch (e) {}
 }

@@ -48,12 +48,22 @@ public class QuickAddActivity extends Activity {
             SharedPreferences p = getSharedPreferences(HestiaNativePlugin.PREFS, Context.MODE_PRIVATE);
             try {
                 JSONArray adds = new JSONArray(p.getString("adds", "[]"));
-                adds.put(new JSONObject().put("id", id).put("title", title));
+                String b = getIntent().getStringExtra("b");
+                boolean today = getIntent().getBooleanExtra("today", false);
+                JSONObject add = new JSONObject().put("id", id).put("title", title);
+                if (b != null && b.length() < 60) add.put("b", b);
+                if (today) add.put("today", true);
+                adds.put(add);
                 JSONObject data = new JSONObject(p.getString("data", "{}"));
                 JSONArray todos = data.optJSONArray("todos");
                 if (todos == null) todos = new JSONArray();
-                todos.put(new JSONObject().put("id", id).put("title", title));
+                if (b == null && !today) todos.put(new JSONObject().put("id", id).put("title", title));
                 data.put("todos", todos);
+                JSONArray tasks = data.optJSONArray("tasks");
+                if (tasks == null) tasks = new JSONArray();
+                JSONObject t = new JSONObject().put("id", id).put("t", title).put("d", today ? new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date()) : "").put("b", b == null ? "" : b);
+                tasks.put(t);
+                data.put("tasks", tasks);
                 p.edit().putString("adds", adds.toString()).putString("data", data.toString()).apply();
             } catch (Exception ignored) { }
             HestiaWidget.updateAll(this);

@@ -47,6 +47,7 @@ public class HestiaWidget extends AppWidgetProvider {
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         int[] ids = m.getAppWidgetIds(new ComponentName(ctx, HestiaWidget.class));
         for (int id : ids) update(ctx, m, id);
+        TodoWidget.updateAll(ctx);
     }
 
     @Override
